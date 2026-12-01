@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import statistics
 from datetime import UTC, datetime
+from itertools import groupby
 from typing import Any
 
 from nethackers.hub.ids import program_id
@@ -82,39 +83,31 @@ def read_recognition(
     # program-bearing and replayed on the hacker's clock without an N+1 of
     # per-digest solution lookups; all three are constant per solution_digest.
     tier_where, tier_params = source.where("a")
+    # Stream one program/identity batch at a time. fetchall() here retained
+    # millions of episode tuples alongside the grouped results and exhausted
+    # the hub's memory. Keep the existing exact mean and timestamp semantics.
     rows = store.conn.execute(
         "SELECT a.solution_digest, a.owner, a.identity, a.progression, "
         "a.created_at, s.repo, s.commit_sha, s.registered_at "
         f"FROM {source.atoms_table} a LEFT JOIN solutions s ON a.solution_digest = s.digest "
-        f"WHERE {tier_where}",
+        f"WHERE {tier_where} ORDER BY a.solution_digest, a.identity",
         tier_params,
-    ).fetchall()
-    grouped: dict[tuple[str, str], dict[str, Any]] = {}
-    for digest, owner, identity, progression, created_at, repo, commit, registered in rows:
-        key = (digest, identity)
-        item = grouped.setdefault(
-            key,
-            {
-                "digest": digest,
-                "owner": owner,
-                "identity": identity,
-                "repo": repo,
-                "commit": commit,
-                "values": [],
-                "registered": registered,
-                "scored": _timestamp(created_at),
-            },
-        )
-        item["values"].append(float(progression))
-        item["scored"] = min(item["scored"], _timestamp(created_at))
-
+    )
     results: list[dict[str, Any]] = []
-    for item in grouped.values():
-        values = item.pop("values")
-        scored = item.pop("scored")
-        registered = item.pop("registered")
+    for (digest, identity), batch in groupby(rows, key=lambda row: (row[0], row[2])):
+        first = next(batch)
+        _, owner, _, progression, created_at, repo, commit, registered = first
+        values = [float(progression)]
+        scored = _timestamp(created_at)
+        for row in batch:  # noqa: B031 -- next(batch) consumed only the first row
+            values.append(float(row[3]))
+            scored = min(scored, _timestamp(row[4]))
         results.append({
-            **item,
+            "digest": digest,
+            "owner": owner,
+            "identity": identity,
+            "repo": repo,
+            "commit": commit,
             "at": _timestamp(registered) if registered else scored,
             "score": statistics.mean(values),
         })

@@ -1050,6 +1050,7 @@ let STATS=null;                      // live platform totals from /stats
    refetches or disturbs the other two. */
 let impactTier="verified", recentTier="verified", breakthroughsTier="verified";
 const FAME_BY_TIER={};
+const FAME_ERRORS=new Set();
 const FAME_PAGE_SIZE=5;
 const FAME_LIMITS={impact:FAME_PAGE_SIZE,recent:FAME_PAGE_SIZE,breakthroughs:FAME_PAGE_SIZE};
 const HACKER_PAGE=50;                 // rows in the hacker popup's program table (each costs a /identities fetch)
@@ -1711,6 +1712,7 @@ function rolesCell(roles){
 function renderImpact(){
   const host=$("#impact"); if(!host) return;
   host.removeAttribute("aria-busy");          // set by showFameSkeleton
+  if(renderRecognitionError(host,impactTier)) return;
   const skel=FAME_SKEL.impact;
   const people=(FAME_BY_TIER[impactTier]||{}).contributors||[];
   const visible=people.slice(0,FAME_LIMITS.impact);
@@ -1748,6 +1750,7 @@ function renderLog(kind){
   const cfg=FAME_LOGS[kind], skel=FAME_SKEL[kind], host=$(skel.el); if(!host) return;
   host.removeAttribute("aria-busy");          // set by showFameSkeleton
   const tier=FAME_TIER.find(([group])=>group===kind)[1]();
+  if(renderRecognitionError(host,tier)) return;
   const desc=$(cfg.desc);
   if(desc) desc.innerHTML=cfg.story(tier);
   const events=(FAME_BY_TIER[tier]||{})[kind]||[];
@@ -2041,10 +2044,22 @@ async function loadBaseline(tier){
   return BASELINE_BY_TIER[tier];
 }
 
+function renderRecognitionError(host,tier){
+  if(!FAME_ERRORS.has(tier)) return false;
+  host.innerHTML='<div class="emptyblock" role="status">Could not load these results. <button class="bevel" type="button">Retry</button></div>';
+  host.querySelector("button").addEventListener("click",async()=>{
+    FAME_TIER.forEach(([kind,get])=>{ if(get()===tier) showFameSkeleton(kind); });
+    await loadRecognition(tier);
+    FAME_TIER.forEach(([kind,get])=>{ if(get()===tier) renderFame(kind); });
+  });
+  return true;
+}
 async function loadRecognition(tier){
   if(FAME_BY_TIER[tier]) return FAME_BY_TIER[tier];
-  try{ FAME_BY_TIER[tier]=await jget(`/recognition?tier=${encodeURIComponent(tier)}`); }
-  catch(e){ FAME_BY_TIER[tier]={contributors:[],breakthroughs:[],recent:[]}; }
+  try{
+    FAME_BY_TIER[tier]=await jget(`/recognition?tier=${encodeURIComponent(tier)}`);
+    FAME_ERRORS.delete(tier);
+  }catch(e){ FAME_ERRORS.add(tier); }
   return FAME_BY_TIER[tier];
 }
 

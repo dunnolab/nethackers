@@ -324,3 +324,30 @@ def test_the_wall_is_empty_without_results(tmp_path):
     result = read_recognition(store)
     assert result.pop("generated_at")  # ISO 8601 as-of, present on every response
     assert result == {"contributors": [], "breakthroughs": [], "recent": []}
+
+
+def test_recognition_memory_does_not_retain_every_episode(tmp_path):
+    """A growing seed corpus must not allocate a Python object per stored atom."""
+    import tracemalloc
+
+    store = _store(tmp_path)
+    identity = IDENTITIES[0]
+    store.insert_baseline_atoms([_atom("autoascend", "autoascend", identity, 0.1)])
+    _register(store, "large", "alice", identity, 0.5,
+              registered_at="2026-01-01T00:00:00Z")
+    # More episodes in one batch isolate atom retention from output/group count.
+    store.conn.executemany(
+        "INSERT INTO atoms (solution_digest,owner,tier,identity,seed,progression,"
+        "milestone,ascended,status,turns,steps,evaluator_image) "
+        "VALUES ('large','alice','self-reported',?,?,0.5,'Dlvl:3',0,'completed',1,1,'img')",
+        ((identity, seed) for seed in range(2, 30002)),
+    )
+    store.conn.commit()
+    tracemalloc.start()
+    try:
+        result = read_recognition(store)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result["contributors"][0]["impact"] == 0.4
+    assert peak < 4_000_000, f"recognition allocated {peak:,} bytes for one result batch"
