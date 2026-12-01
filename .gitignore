@@ -26,8 +26,9 @@ htmlcov/
 .env.stack
 .nethackers/
 
-# SDD scratch (ledger, briefs, reports, review packages)
+# Local Superpowers plans and scratch (never committed)
 .superpowers/
+docs/superpowers/
 
 # Optional background track (The Nethack Dictionary) — shipped via deploy, never committed
 src/nethackers/hub/web/dictionary.mp3
