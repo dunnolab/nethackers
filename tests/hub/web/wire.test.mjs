@@ -519,14 +519,66 @@ async function pass3() {
   const { document } = dom.window;
   await sleep(200);
   const q = (s) => document.querySelector(s);
-  ok(/No hacker is above AutoAscend/i.test(q("#impact").textContent), "impact shows the empty recognition state offline");
-  ok(/No submission has advanced a frontier/i.test(q("#recent").textContent), "recent shows the empty recognition state offline");
-  ok(/No breakthroughs above AutoAscend/i.test(q("#breakthroughs").textContent), "breakthroughs show the empty recognition state offline");
+  for (const kind of ["impact", "recent", "breakthroughs"]) {
+    ok(/Could not load/.test(q("#"+kind).textContent), kind+" reports a load failure, not an empty ledger");
+    ok(!!q("#"+kind+" button"), kind+" offers a retry");
+  }
   // honesty: /stats failed -> the marquee omits the count line and the freshness stamp stays a neutral dash
   ok(!/programs registered/.test(q("#mq").textContent), "marquee omits the stats line when /stats fails");
   ok(q("#updated") && q("#updated").textContent.trim() === "—", "last-updated is a neutral dash offline");
   ok(q("#regVerif").hidden, "the verified row stays hidden when /stats fails");
   ok(errors.length === 0, "no console/jsdom errors" + (errors.length ? ": " + errors.join(" | ") : ""));
+  dom.window.close();
+}
+
+async function passRecognitionRetry() {
+  console.log("\n== recognition recovers after 502 ==");
+  const errors = [];
+  let healthy = false, calls = 0;
+  const dom = makeDom(async path => {
+    if (path.startsWith("/recognition")) {
+      calls++;
+      if (!healthy) return {ok:false, status:502};
+    }
+    return {ok:true, json:async()=>router(path)};
+  }, errors);
+  await sleep(200);
+  const q = s => dom.window.document.querySelector(s);
+  ok(!!q("#impact button"), "502 exposes a retry button");
+  healthy = true;
+  q("#impact button")?.click();
+  await sleep(200);
+  ok(calls === 2, "retry makes one fresh request instead of reusing a cached failure");
+  for (const kind of ["impact", "recent", "breakthroughs"])
+    ok(!!q("#"+kind+" tbody tr"), "retry restores "+kind);
+  ok(errors.length === 0, "retry has no unhandled errors");
+  dom.window.close();
+}
+
+async function passRecognitionRetryTierRace() {
+  const errors = [];
+  let retry = false, finishPrivate, finishPublic;
+  const dom = makeDom(path => {
+    if(path === "/recognition?tier=verified") {
+      if(!retry) return Promise.resolve({ok:false,status:502});
+      return new Promise(resolve=>{finishPrivate=()=>resolve({ok:true,json:async()=>RECOGNITION});});
+    }
+    if(path === "/recognition?tier=self-reported")
+      return new Promise(resolve=>{finishPublic=()=>resolve({ok:true,json:async()=>RECOGNITION});});
+    return Promise.resolve({ok:true,json:async()=>router(path)});
+  },errors);
+  await sleep(200);
+  const q = s=>dom.window.document.querySelector(s);
+  retry=true;
+  q("#impact button")?.click();
+  q("[data-tier-group='recent'][data-tier='self-reported']").click();
+  await sleep(30);
+  finishPrivate?.();
+  await sleep(80);
+  ok(q("#recent").getAttribute("aria-busy")==="true", "private retry preserves an in-flight public log's loading state");
+  finishPublic?.();
+  await sleep(80);
+  ok(!!q("#recent tbody tr"), "public log finishes independently of the private retry");
   dom.window.close();
 }
 
@@ -852,6 +904,8 @@ async function pass8() {
 await pass1();
 await pass2();
 await pass3();
+await passRecognitionRetry();
+await passRecognitionRetryTierRace();
 await pass4();
 await pass5();
 await pass6();
