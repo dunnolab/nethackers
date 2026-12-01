@@ -359,6 +359,12 @@ ARENA_MAJOR_BY_DIGEST: dict[str, int] = {
     # The digest moves only because uv.lock's self-version and the resolved
     # python:3.11-slim base layer differ.
     "sha256:0d0b0e779ebda4a05b5a22b39cfafcd2d2d9ef739ea60d9aae79052d55c767ae": 2,
+    # v0.37.9: hub recognition streaming/retry and CI runtime pin only.
+    # arena/, contracts/, arena/Dockerfile and nle-base/Dockerfile are unchanged
+    # since v0.37.3. uv.lock changes only this project's version; no dependency
+    # version changes. Rebuilt linux/amd64 manifest, not the multi-arch index.
+    # Classified by source comparison, not a new scoring measurement.
+    "sha256:202125426ccd8984bb4b640240ce72d3d8154fb6652eadb44719bfe3d584274a": 2,
 }
 
 

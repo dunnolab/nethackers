@@ -547,7 +547,7 @@ wheels = [
 
 [[package]]
 name = "nethackers"
-version = "0.37.8"
+version = "0.37.9"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
