@@ -46,6 +46,29 @@ def test_verify_config_503_when_unconfigured(tmp_path):
     assert r.status_code == 503
 
 
+def test_counters_return_registration_totals_while_summary_warms(tmp_path):
+    client, store = _app(tmp_path)
+    _seed_solution(store)
+    first = client.get("/counters")
+    assert first.status_code == 200
+    assert first.json() == {
+        "programs": 1, "hackers": 1, "last_registered_at": "t",
+        "verified_pending": True, "summary_pending": True,
+    }
+    assert client.get("/counters").json() == {
+        "programs": 1, "hackers": 1, "last_registered_at": "t",
+        "verified_programs": 0, "ascensions": 0,
+    }
+
+
+def test_counters_with_no_verifier_do_not_report_pending_verification(tmp_path):
+    client, _store = _app(tmp_path, verifier=None)
+    first = client.get("/counters")
+    assert first.status_code == 200
+    assert "verified_pending" not in first.json()
+    assert "verified_programs" not in client.get("/counters").json()
+
+
 def _seed_solution(store):
     store.upsert_solution(f"{REPO}@{SHA}", repo=REPO, commit_sha=SHA, owner="sam",
                           root="bot", entrypoint="bot.py", registered_at="t")

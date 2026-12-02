@@ -5,9 +5,13 @@ best progression)."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 from nethackers.contracts.models import Atom
 from nethackers.hub.objectives import IDENTITIES
 from nethackers.hub.store import Store
+from nethackers.hub.views import counters
 from nethackers.hub.views.source import Epoch
 from nethackers.hub.views.stats import read_stats
 
@@ -86,3 +90,59 @@ def test_read_stats_counts_verified_programs_under_the_epoch(tmp_path):
     store.init_schema()
     _verified_grid(store, "s1")
     assert read_stats(store, epoch=EPOCH)["verified_programs"] == 1
+
+
+def test_sidebar_summary_uses_current_epoch_and_refreshes_after_a_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(counters, "REFRESH_INTERVAL", 0)
+    path = tmp_path / "hub.db"
+    writer, reader = Store(path), Store(path)
+    writer.init_schema()
+
+    def refresh(epoch):
+        response, jobs = counters.read_counters(reader, epoch=epoch)
+        for job in jobs:
+            job.refresh(reader)
+        return response
+
+    assert refresh(EPOCH)["verified_pending"] is True
+    assert refresh(EPOCH)["verified_programs"] == 0
+    _verified_grid(writer, "s1")
+    stale = refresh(EPOCH)
+    assert stale["verified_programs"] == 0 and stale["summary_pending"] is True
+    assert refresh(EPOCH)["verified_programs"] == 1
+    _verified_grid(writer, "s1")  # an ignored duplicate does not dirty the summary
+    assert "summary_pending" not in refresh(EPOCH)
+
+    other_epoch = Epoch(FP, EPOCH.arena_major, (*SEEDS, 1))
+    assert "verified_programs" not in refresh(other_epoch)
+    assert refresh(other_epoch)["verified_programs"] == 0
+
+
+def test_sidebar_summary_claim_leaves_reads_and_writes_free_during_refresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(counters, "REFRESH_INTERVAL", 0)
+    path = tmp_path / "hub.db"
+    writer, reader = Store(path), Store(path)
+    writer.init_schema()
+    entered, finish = Event(), Event()
+
+    def blocked_count(_store):
+        entered.set()
+        assert finish.wait(5)
+        return 0
+
+    monkeypatch.setattr(counters, "count_verified_programs", lambda *a, **kw: blocked_count(a[0]))
+    _, jobs = counters.read_counters(reader, epoch=EPOCH)
+    verified = next(job for job in jobs if job.metric == "verified")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        work = pool.submit(verified.refresh, writer)
+        try:
+            assert entered.wait(5)
+            response, queued = counters.read_counters(reader, epoch=EPOCH)
+            assert response["verified_pending"] is True
+            assert verified.metric not in {job.metric for job in queued}
+            _verified_grid(reader, "finished-during-refresh")
+        finally:
+            finish.set()
+        work.result(timeout=5)
+
+    assert verified.status(reader, counters.time.time()) == (0, True, True)

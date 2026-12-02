@@ -27,9 +27,17 @@ here, `nethackers --prod`.
 Without a prior `make stack`, `make hub` starts a directory-named project on
 port 8000 while the CLI still points at production. Run `make stack` first.
 
-The dashboard's Registered counters show a signed stamp when a count changes
-since the last successful page load in the same browser. The first visit
-shows totals alone. The fixture totals stay steady on a fresh local hub.
+The dashboard loads its Registered counters from `/counters` independently of
+the boards. Hacker and reported totals are read live. SQLite stores shared
+summaries for verified programs and ascensions. Hub workers refresh them after
+the response when the underlying rows change, with a five-second minimum
+interval for a warm summary. The page checks again while a refresh is pending.
+
+First visits show shimmering cells until totals arrive. Return visits start
+with the browser's saved totals. Changed digits briefly cycle through NetHack
+glyphs before a signed stamp shows the change since the previous visit. With
+reduced motion, the totals appear directly. Fixture totals stay steady on a
+fresh local hub.
 
 ## Run the loop
 

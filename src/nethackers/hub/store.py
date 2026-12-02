@@ -222,6 +222,39 @@ _SCHEMA = (
     f"{_ATTAINMENT_DDL}{_ATTAINMENT_HOLDERS_DDL}"
 )
 
+_SIDEBAR_COUNTERS_DDL = """
+CREATE TABLE IF NOT EXISTS sidebar_counters (
+    metric TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL DEFAULT 0,
+    cached_revision INTEGER,
+    scope TEXT,
+    value INTEGER,
+    refreshed_at REAL NOT NULL DEFAULT 0,
+    lease_until REAL NOT NULL DEFAULT 0
+)
+"""
+
+
+def _init_sidebar_counters(conn: sqlite3.Connection) -> None:
+    """Track changes even when another worker or a rolled-back hub writes the DB."""
+    conn.execute(_SIDEBAR_COUNTERS_DDL)
+    conn.execute(
+        "INSERT OR IGNORE INTO sidebar_counters(metric) VALUES ('ascensions'), ('verified')"
+    )
+    for metric, table, predicates in (
+        ("ascensions", "atoms", ("NEW.ascended = 1", "OLD.ascended = 1",
+                                "(NEW.ascended = 1) != (OLD.ascended = 1)")),
+        ("verified", "verified_atoms", ("1", "1", "1")),
+    ):
+        for event, when in zip(("INSERT", "DELETE", "UPDATE"), predicates, strict=True):
+            conn.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS sidebar_{metric}_{event.lower()}
+                AFTER {event} ON {table} WHEN {when}
+                BEGIN
+                    UPDATE sidebar_counters SET revision = revision + 1 WHERE metric = '{metric}';
+                END
+            """)
+
 _SOLUTION_COLUMNS: tuple[str, ...] = (
     "digest", "repo", "commit_sha", "owner", "root", "entrypoint", "registered_at",
 )
@@ -620,6 +653,8 @@ class Store:
                 "arena_major migration skipped %d verified_attempts row(s) "
                 "whose evaluator_image is unclassified", counts.skipped,
             )
+        with self._conn:
+            _init_sidebar_counters(self._conn)
 
     def genesis(self) -> dict[str, int]:
         """Archive the live PUBLIC tables and recreate them empty.
@@ -665,12 +700,18 @@ class Store:
             if already is not None:
                 logger.info("genesis: already applied, nothing to do")
                 return {}
+            for event in ("insert", "delete", "update"):
+                conn.execute(f"DROP TRIGGER IF EXISTS sidebar_ascensions_{event}")
             for table, ddl in _PUBLIC_TABLE_DDL.items():
                 counts[table] = conn.execute(
                     f"SELECT count(*) FROM {table}").fetchone()[0]
                 conn.execute(f"ALTER TABLE {table} RENAME TO {table}_v1")
                 conn.execute(ddl)
             _restore_program_id_shape(conn)
+            _init_sidebar_counters(conn)
+            conn.execute(
+                "UPDATE sidebar_counters SET revision = revision + 1 WHERE metric = 'ascensions'"
+            )
         logger.info("genesis: archived %s", counts)
         return counts
 
