@@ -1007,12 +1007,16 @@ async function passIndependentCounters() {
   await sleep(600);
   ok(q("#odoPlay").textContent === "00002", "hackers settle before other requests return");
   ok(q("#odoProg").textContent === "00002", "reported programs settle before boards");
+  ok(q("#regAnnouncements[role='status']")?.textContent === "2 hackers. 2 programs reported",
+     "settled totals are announced together through a live region");
   ok(!q("#regVerif").hidden && q("#odoVerif").classList.contains("regloading"),
      "only the verified row keeps loading while its summary warms");
   releaseVerified({ ok: true, json: async () => ({ ...publicCounts, verified_programs }) });
   await sleep(1250);
   ok(q("#odoVerif").textContent === "00001" && !q("#odoVerif").classList.contains("regloading"),
      "verified programs settle when their summary arrives");
+  ok(q("#regAnnouncements[role='status']")?.textContent === "1 program verified",
+     "a later verified total is announced on its own");
   ok(!q(".regdelta:not([hidden])"), "first-visit partial refreshes do not produce stamps");
   ok(!fetched.includes("/stats"), "web boot skips the full stats aggregate");
   ok(errors.length === 0, "no console/jsdom errors");

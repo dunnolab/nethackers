@@ -241,6 +241,20 @@ def _init_sidebar_counters(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO sidebar_counters(metric) VALUES ('ascensions'), ('verified')"
     )
+    # Genesis renames atoms and SQLite carries its triggers to the archive.
+    # Reattach after a reset by this hub or by an older binary during rollback.
+    archived = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'trigger' "
+        "AND name = 'sidebar_ascensions_insert' AND tbl_name <> 'atoms'"
+    ).fetchone()
+    if archived:
+        for event in ("insert", "delete", "update"):
+            conn.execute(f"DROP TRIGGER IF EXISTS sidebar_ascensions_{event}")
+        conn.execute("""
+            UPDATE sidebar_counters
+            SET revision = revision + 1, cached_revision = NULL, value = NULL, lease_until = 0
+            WHERE metric = 'ascensions'
+        """)
     for metric, table, predicates in (
         ("ascensions", "atoms", ("NEW.ascended = 1", "OLD.ascended = 1",
                                 "(NEW.ascended = 1) != (OLD.ascended = 1)")),
@@ -700,8 +714,6 @@ class Store:
             if already is not None:
                 logger.info("genesis: already applied, nothing to do")
                 return {}
-            for event in ("insert", "delete", "update"):
-                conn.execute(f"DROP TRIGGER IF EXISTS sidebar_ascensions_{event}")
             for table, ddl in _PUBLIC_TABLE_DDL.items():
                 counts[table] = conn.execute(
                     f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -709,9 +721,6 @@ class Store:
                 conn.execute(ddl)
             _restore_program_id_shape(conn)
             _init_sidebar_counters(conn)
-            conn.execute(
-                "UPDATE sidebar_counters SET revision = revision + 1 WHERE metric = 'ascensions'"
-            )
         logger.info("genesis: archived %s", counts)
         return counts
 

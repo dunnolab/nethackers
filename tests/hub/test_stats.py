@@ -10,7 +10,7 @@ from threading import Event
 
 from nethackers.contracts.models import Atom
 from nethackers.hub.objectives import IDENTITIES
-from nethackers.hub.store import Store
+from nethackers.hub.store import _ATOMS_DDL, Store
 from nethackers.hub.views import counters
 from nethackers.hub.views.source import Epoch
 from nethackers.hub.views.stats import read_stats
@@ -146,3 +146,30 @@ def test_sidebar_summary_claim_leaves_reads_and_writes_free_during_refresh(tmp_p
         work.result(timeout=5)
 
     assert verified.status(reader, counters.time.time()) == (0, True, True)
+
+
+def test_sidebar_recovers_after_older_genesis_archives_public_atoms(tmp_path, monkeypatch):
+    monkeypatch.setattr(counters, "REFRESH_INTERVAL", 0)
+    store = Store(tmp_path / "hub.db")
+    store.init_schema()
+    store.upsert_solution("s1", repo="r", commit_sha="c", owner="alice", root="bot",
+                          entrypoint="bot.py", registered_at="t")
+    store.insert_atoms([_atom(ascended=True)])
+    _, jobs = counters.read_counters(store, epoch=None)
+    jobs[0].refresh(store)
+    assert counters.read_counters(store, epoch=None)[0]["ascensions"] == 1
+
+    # Older hubs' genesis renames the table and carries its triggers with it.
+    with store.conn:
+        store.conn.execute("ALTER TABLE atoms RENAME TO atoms_v1")
+        store.conn.execute(_ATOMS_DDL)
+    store.init_schema()
+    _, jobs = counters.read_counters(store, epoch=None)
+    assert len(jobs) == 1
+    jobs[0].refresh(store)
+    assert counters.read_counters(store, epoch=None)[0]["ascensions"] == 0
+    store.insert_atoms([_atom(ascended=True)])
+    _, jobs = counters.read_counters(store, epoch=None)
+    assert len(jobs) == 1
+    jobs[0].refresh(store)
+    assert counters.read_counters(store, epoch=None)[0]["ascensions"] == 1

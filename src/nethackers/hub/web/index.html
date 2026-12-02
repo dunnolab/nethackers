@@ -152,7 +152,7 @@ img{ max-width:100%; }
 .regrow{ display:flex; align-items:center; gap:8px; }
 .regrow[hidden]{ display:none; }
 .reg .od span{ font-size:.82rem; }
-.reg .od > span{ min-width:calc(1ch + 6px); text-align:center; }
+.reg .od > span{ min-width:calc(1ch + 6px); min-height:calc(1.5em + 2px); text-align:center; }
 .regloading{ position:relative; overflow:hidden; }
 .regloading > span{ background:#2b2415; }
 .regloading::after{ content:""; position:absolute; inset:3px auto 3px -45%; width:45%;
@@ -665,6 +665,7 @@ footer{ border-top:1px solid var(--silver-lo); margin-top:6px; padding:16px 20px
           <span class="regspoken">Loading programs verified</span>
         </div>
       </div>
+      <span class="regspoken" id="regAnnouncements" role="status" aria-atomic="true"></span>
 
       <h4>Visitors</h4>
       <div class="counter">
@@ -1222,6 +1223,7 @@ function paintRegistered(dial, count, delta = 0, pending = false){
   const noun = count === 1 ? label.dataset.singular : label.textContent;
   const change = delta === 0 ? "" : `, ${delta > 0 ? "up" : "down"} ${Math.abs(delta)} since your last visit`;
   spoken.textContent = `${count} ${noun}${change}`;
+  return spoken.textContent;
 }
 
 async function decodeRegistered(dial, count, displayed){
@@ -1270,15 +1272,18 @@ async function loadRegistered(){
     if(line !== liveLine){ renderMarquee(line); liveLine = line; }
     setUpdated(counts.last_registered_at);
 
-    await Promise.all(rows.map(async ([field, dial]) => {
+    const announcements = await Promise.all(rows.map(async ([field, dial]) => {
       const count = counts[field];
       if(!isRegisteredCount(count) || count === displayed[field]) return;
       await decodeRegistered(dial, count, displayed[field]);
       displayed[field] = count;
       const delta = isRegisteredCount(previous[field]) ? count - previous[field] : 0;
-      paintRegistered(dial, count, delta);
+      const announcement = paintRegistered(dial, count, delta);
       $("#regSince").hidden = !$(".regrow:not([hidden]) .regdelta:not([hidden])");
+      return announcement;
     }));
+    const settled = announcements.filter(Boolean).join(". ");
+    if(settled) $("#regAnnouncements").textContent = settled;
 
     if(verified.hidden){
       delete displayed.verified_programs;
