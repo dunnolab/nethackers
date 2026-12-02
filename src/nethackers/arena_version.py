@@ -365,6 +365,10 @@ ARENA_MAJOR_BY_DIGEST: dict[str, int] = {
     # version changes. Rebuilt linux/amd64 manifest, not the multi-arch index.
     # Classified by source comparison, not a new scoring measurement.
     "sha256:202125426ccd8984bb4b640240ce72d3d8154fb6652eadb44719bfe3d584274a": 2,
+    # v0.37.10 adds odometer stamps to the hub. Scoring source and image
+    # recipes match v0.37.9, and the lockfile changes only the project version.
+    # The linux/amd64 manifest stays at arena major 2 by source comparison.
+    "sha256:8cf42f7c96ccb34e89664467e0ef2543fdad2100f07a71a5bd23245523540513": 2,
 }
 
 
