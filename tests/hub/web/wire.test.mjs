@@ -907,7 +907,7 @@ async function passRegisteredDeltas() {
   const key = "nh-registered-counts-v1";
   const errors = [];
   let saved = null;
-  async function visit(stats, { seed = saved, storageBlocked = false } = {}) {
+  async function visit(stats, { seed = saved, storageBlocked = false, writeBlocked = false } = {}) {
     const fetchImpl = async (path) => {
       if (path === "/stats" && !stats) return { ok: false, status: 503 };
       return { ok: true, json: async () => path === "/stats" ? stats : router(path) };
@@ -920,6 +920,9 @@ async function passRegisteredDeltas() {
       } else if (seed !== null) {
         window.localStorage.setItem(key, seed);
       }
+      if (writeBlocked) {
+        window.Storage.prototype.setItem = () => { throw new window.DOMException("Storage is full", "QuotaExceededError"); };
+      }
     });
     await sleep(60);
     const { document } = dom.window;
@@ -929,6 +932,8 @@ async function passRegisteredDeltas() {
       stamps: stamps.map((stamp) => stamp.textContent).join(","),
       hint: document.querySelector("#regSince:not([hidden])")?.textContent.trim(),
       verified: !document.querySelector("#regVerif").hidden,
+      readouts: [...document.querySelectorAll(".regrow:not([hidden]) .regspoken")]
+        .map((readout) => readout.textContent).join(" | "),
     };
     if (!storageBlocked) saved = dom.window.localStorage.getItem(key);
     dom.window.close();
@@ -940,10 +945,15 @@ async function passRegisteredDeltas() {
   let visitResult = await visit(first);
   ok(visitResult.hackers === "00002" && !visitResult.stamps && !visitResult.hint,
      "first visit shows live totals alone");
+  ok(visitResult.readouts === "2 hackers | 2 programs reported | 1 program verified",
+     "first visit reads each counter as a single number and label");
   visitResult = await visit(second);
   ok(visitResult.hackers === "00006" && visitResult.stamps === "+4,−1",
      "return visit stamps the increase and decrease and skips the unchanged total");
   ok(visitResult.hint === "Since your last visit", "changed totals get a shared comparison label");
+  ok(visitResult.readouts === "6 hackers, up 4 since your last visit | " +
+     "1 program reported, down 1 since your last visit | 1 program verified",
+     "each changed counter reads as one phrase with its own signed change");
   visitResult = await visit(second);
   ok(!visitResult.stamps && !visitResult.hint, "reloading the same counts clears the stamps");
 
@@ -966,6 +976,13 @@ async function passRegisteredDeltas() {
   visitResult = await visit(second, { storageBlocked: true });
   ok(visitResult.hackers === "00006" && !visitResult.stamps && !visitResult.hint,
      "blocked storage still allows live totals");
+  const partial = JSON.stringify({ hackers: "2", programs: 3, verified_programs: -1 });
+  visitResult = await visit(second, { seed: partial });
+  ok(visitResult.stamps === "−2", "bad stored counts leave valid comparison fields usable");
+  visitResult = await visit(first, { writeBlocked: true });
+  ok(visitResult.stamps === "−4,+1", "a failed storage write does not hide computed stamps");
+  visitResult = await visit(first);
+  ok(visitResult.stamps === "−4,+1", "a failed storage write leaves the previous baseline in place");
   ok(errors.length === 0, "no console/jsdom errors" + (errors.length ? ": " + errors.join(" | ") : ""));
 }
 

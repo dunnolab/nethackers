@@ -157,6 +157,7 @@ img{ max-width:100%; }
 .regdial{ position:relative; flex:none; display:inline-flex; }
 .regdelta{ position:absolute; top:-5px; right:-5px; padding:0 2px; border:1px solid #5c420a;
   background:var(--gold); color:var(--ink); font:bold .69rem/1.2 "Courier New",Courier,monospace; }
+.regspoken{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .reglbl{  font-size:.72rem; color:var(--indigo-2); }
 .updated{  font-size:.72rem; color:#6b6b72; margin:10px 0 14px; }
 
@@ -640,16 +641,19 @@ footer{ border-top:1px solid var(--silver-lo); margin-top:6px; padding:16px 20px
       <h4 class="regheading">Registered <small class="regsince" id="regSince" hidden>Since your last visit</small></h4>
       <div class="reg">
         <div class="regrow">
-          <span class="regdial"><span class="od" id="odoPlay" aria-label="hackers registered"></span><span class="regdelta" hidden></span></span>
-          <span class="reglbl">hackers</span>
+          <span class="regdial" aria-hidden="true"><span class="od" id="odoPlay"></span><span class="regdelta" hidden></span></span>
+          <span class="reglbl" data-singular="hacker" aria-hidden="true">hackers</span>
+          <span class="regspoken">0 hackers</span>
         </div>
         <div class="regrow">
-          <span class="regdial"><span class="od" id="odoProg" aria-label="programs registered"></span><span class="regdelta" hidden></span></span>
-          <span class="reglbl">programs reported</span>
+          <span class="regdial" aria-hidden="true"><span class="od" id="odoProg"></span><span class="regdelta" hidden></span></span>
+          <span class="reglbl" data-singular="program reported" aria-hidden="true">programs reported</span>
+          <span class="regspoken">0 programs reported</span>
         </div>
         <div class="regrow" id="regVerif" hidden>
-          <span class="regdial"><span class="od" id="odoVerif" aria-label="programs fully verified on the private dungeons"></span><span class="regdelta" hidden></span></span>
-          <span class="reglbl">programs verified</span>
+          <span class="regdial" aria-hidden="true"><span class="od" id="odoVerif"></span><span class="regdelta" hidden></span></span>
+          <span class="reglbl" data-singular="program verified" aria-hidden="true">programs verified</span>
+          <span class="regspoken">0 programs verified</span>
         </div>
       </div>
 
@@ -1199,13 +1203,19 @@ function renderRegistered(stats){
   let changed = false;
   for(const [field, selector] of Object.entries(REGISTERED_DIALS)){
     const dial = $(selector), stamp = dial.nextElementSibling;
+    const row = dial.closest(".regrow"), label = row.querySelector(".reglbl");
     const count = stats?.[field], before = previous?.[field];
     const known = isRegisteredCount(count);
+    const total = known ? count : 0;
     if(known) current[field] = count;
-    odo(dial, known ? count : 0, 5);
+    odo(dial, total, 5);
     const delta = known && isRegisteredCount(before) ? count - before : 0;
+    const amount = Math.abs(delta);
     stamp.hidden = delta === 0;
-    stamp.textContent = delta === 0 ? "" : (delta > 0 ? "+" : "−") + Math.abs(delta);
+    stamp.textContent = delta === 0 ? "" : (delta > 0 ? "+" : "−") + amount;
+    const noun = total === 1 ? label.dataset.singular : label.textContent;
+    const change = delta === 0 ? "" : `, ${delta > 0 ? "up" : "down"} ${amount} since your last visit`;
+    row.querySelector(".regspoken").textContent = `${total} ${noun}${change}`;
     changed ||= delta !== 0;
   }
   $("#regVerif").hidden = current.verified_programs === undefined;
