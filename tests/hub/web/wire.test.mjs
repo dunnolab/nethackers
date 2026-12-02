@@ -182,7 +182,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 function ok(cond, msg) { console.log((cond ? "  ok   " : "  FAIL ") + msg); if (!cond) failures++; }
 
-function makeDom(fetchImpl, errors, url = "https://hub.test/") {
+function makeDom(fetchImpl, errors, url = "https://hub.test/", setupStorage) {
   const vc = new VirtualConsole();
   // jsdom emits "Not implemented" notices for canvas getContext / media play; the
   // page guards those paths (if(!g) return), so they are jsdom limits, not page bugs.
@@ -196,6 +196,7 @@ function makeDom(fetchImpl, errors, url = "https://hub.test/") {
     runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(window) {
       window.fetch = fetchImpl;
+      setupStorage?.(window);
       // jsdom implements neither of these; the page's masthead/audio code touches
       // matchMedia at top level, so stub it (reduced-motion off) before parse.
       window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
@@ -901,6 +902,90 @@ async function pass8() {
   dom.window.close();
 }
 
+async function passRegisteredDeltas() {
+  console.log("\n== registered odometer stamps across page loads ==");
+  const key = "nh-registered-counts-v1";
+  const errors = [];
+  let saved = null;
+  async function visit(stats, { seed = saved, storageBlocked = false, writeBlocked = false } = {}) {
+    const fetchImpl = async (path) => {
+      if (path === "/stats" && !stats) return { ok: false, status: 503 };
+      return { ok: true, json: async () => path === "/stats" ? stats : router(path) };
+    };
+    const dom = makeDom(fetchImpl, errors, undefined, (window) => {
+      if (storageBlocked) {
+        Object.defineProperty(window, "localStorage", {
+          get() { throw new window.DOMException("Storage is blocked", "SecurityError"); },
+        });
+      } else if (seed !== null) {
+        window.localStorage.setItem(key, seed);
+      }
+      if (writeBlocked) {
+        window.Storage.prototype.setItem = () => { throw new window.DOMException("Storage is full", "QuotaExceededError"); };
+      }
+    });
+    await sleep(60);
+    const { document } = dom.window;
+    const stamps = [...document.querySelectorAll(".regdelta:not([hidden])")];
+    const result = {
+      hackers: document.querySelector("#odoPlay").textContent,
+      stamps: stamps.map((stamp) => stamp.textContent).join(","),
+      hint: document.querySelector("#regSince:not([hidden])")?.textContent.trim(),
+      verified: !document.querySelector("#regVerif").hidden,
+      readouts: [...document.querySelectorAll(".regrow:not([hidden]) .regspoken")]
+        .map((readout) => readout.textContent).join(" | "),
+    };
+    if (!storageBlocked) saved = dom.window.localStorage.getItem(key);
+    dom.window.close();
+    return result;
+  }
+
+  const first = router("/stats");
+  const second = { ...first, hackers: 6, programs: 1 };
+  let visitResult = await visit(first);
+  ok(visitResult.hackers === "00002" && !visitResult.stamps && !visitResult.hint,
+     "first visit shows live totals alone");
+  ok(visitResult.readouts === "2 hackers | 2 programs reported | 1 program verified",
+     "first visit reads each counter as a single number and label");
+  visitResult = await visit(second);
+  ok(visitResult.hackers === "00006" && visitResult.stamps === "+4,−1",
+     "return visit stamps the increase and decrease and skips the unchanged total");
+  ok(visitResult.hint === "Since your last visit", "changed totals get a shared comparison label");
+  ok(visitResult.readouts === "6 hackers, up 4 since your last visit | " +
+     "1 program reported, down 1 since your last visit | 1 program verified",
+     "each changed counter reads as one phrase with its own signed change");
+  visitResult = await visit(second);
+  ok(!visitResult.stamps && !visitResult.hint, "reloading the same counts clears the stamps");
+
+  visitResult = await visit(null);
+  ok(!visitResult.stamps && !visitResult.hint, "a failed stats request shows no stamps");
+  visitResult = await visit({ ...second, hackers: 7, verified_programs: 0 });
+  ok(visitResult.stamps === "+1,−1", "a failed load preserves the comparison, and verified zero is valid");
+  visitResult = await visit({ ...second, verified_programs: 2 });
+  ok(visitResult.stamps === "−1,+2", "a previously verified zero is a valid baseline");
+
+  visitResult = await visit({ ...second, verified_programs: undefined });
+  ok(!visitResult.verified && !visitResult.stamps, "a missing verified total hides its row and stamp");
+  visitResult = await visit(second);
+  ok(visitResult.verified && !visitResult.stamps, "a newly available count needs a previous value");
+  visitResult = await visit(second, { seed: "bad JSON" });
+  ok(visitResult.hackers === "00006" && !visitResult.stamps,
+     "corrupt storage starts a fresh comparison without hiding live totals");
+  visitResult = await visit(first);
+  ok(visitResult.stamps === "−4,+1", "a successful load replaces corrupt storage");
+  visitResult = await visit(second, { storageBlocked: true });
+  ok(visitResult.hackers === "00006" && !visitResult.stamps && !visitResult.hint,
+     "blocked storage still allows live totals");
+  const partial = JSON.stringify({ hackers: "2", programs: 3, verified_programs: -1 });
+  visitResult = await visit(second, { seed: partial });
+  ok(visitResult.stamps === "−2", "bad stored counts leave valid comparison fields usable");
+  visitResult = await visit(first, { writeBlocked: true });
+  ok(visitResult.stamps === "−4,+1", "a failed storage write does not hide computed stamps");
+  visitResult = await visit(first);
+  ok(visitResult.stamps === "−4,+1", "a failed storage write leaves the previous baseline in place");
+  ok(errors.length === 0, "no console/jsdom errors" + (errors.length ? ": " + errors.join(" | ") : ""));
+}
+
 await pass1();
 await pass2();
 await pass3();
@@ -911,6 +996,7 @@ await pass5();
 await pass6();
 await pass7();
 await pass8();
+await passRegisteredDeltas();
 checkDictvizRandomWiring();
 console.log("\n" + (failures === 0 ? "ALL PASSED" : failures + " CHECK(S) FAILED"));
 process.exit(failures === 0 ? 0 : 1);

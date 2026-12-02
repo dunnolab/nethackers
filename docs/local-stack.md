@@ -27,6 +27,10 @@ here, `nethackers --prod`.
 Without a prior `make stack`, `make hub` starts a directory-named project on
 port 8000 while the CLI still points at production. Run `make stack` first.
 
+The dashboard's Registered counters show a signed stamp when a count changes
+since the last successful page load in the same browser. The first visit
+shows totals alone. The fixture totals stay steady on a fresh local hub.
+
 ## Run the loop
 
 ```bash
