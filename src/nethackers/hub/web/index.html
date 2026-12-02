@@ -152,6 +152,15 @@ img{ max-width:100%; }
 .regrow{ display:flex; align-items:center; gap:8px; }
 .regrow[hidden]{ display:none; }
 .reg .od span{ font-size:.82rem; }
+.reg .od > span{ min-width:calc(1ch + 6px); min-height:calc(1.5em + 2px); text-align:center; }
+.regloading{ position:relative; overflow:hidden; }
+.regloading > span{ background:#2b2415; }
+.regloading::after{ content:""; position:absolute; inset:3px auto 3px -45%; width:45%;
+  background:linear-gradient(90deg,transparent,#ffdb7270,transparent);
+  animation:reg-sheen 720ms linear infinite; }
+@keyframes reg-sheen{ to{ transform:translateX(330%); } }
+.reg .od .regchanging{ color:#b6a574; }
+@media (prefers-reduced-motion: reduce){ .regloading::after{ animation:none; } }
 .sidebar .regheading{ display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 6px; }
 .regsince{ color:var(--indigo-2); font:normal .7rem/1.3 "Times New Roman",Times,serif; text-transform:none; letter-spacing:0; }
 .regdial{ position:relative; flex:none; display:inline-flex; }
@@ -641,21 +650,22 @@ footer{ border-top:1px solid var(--silver-lo); margin-top:6px; padding:16px 20px
       <h4 class="regheading">Registered <small class="regsince" id="regSince" hidden>Since your last visit</small></h4>
       <div class="reg">
         <div class="regrow">
-          <span class="regdial" aria-hidden="true"><span class="od" id="odoPlay"></span><span class="regdelta" hidden></span></span>
+          <span class="regdial" aria-hidden="true"><span class="od regloading" id="odoPlay"><span></span><span></span><span></span><span></span><span></span></span><span class="regdelta" hidden></span></span>
           <span class="reglbl" data-singular="hacker" aria-hidden="true">hackers</span>
-          <span class="regspoken">0 hackers</span>
+          <span class="regspoken">Loading hackers</span>
         </div>
         <div class="regrow">
-          <span class="regdial" aria-hidden="true"><span class="od" id="odoProg"></span><span class="regdelta" hidden></span></span>
+          <span class="regdial" aria-hidden="true"><span class="od regloading" id="odoProg"><span></span><span></span><span></span><span></span><span></span></span><span class="regdelta" hidden></span></span>
           <span class="reglbl" data-singular="program reported" aria-hidden="true">programs reported</span>
-          <span class="regspoken">0 programs reported</span>
+          <span class="regspoken">Loading programs reported</span>
         </div>
         <div class="regrow" id="regVerif" hidden>
           <span class="regdial" aria-hidden="true"><span class="od" id="odoVerif"></span><span class="regdelta" hidden></span></span>
           <span class="reglbl" data-singular="program verified" aria-hidden="true">programs verified</span>
-          <span class="regspoken">0 programs verified</span>
+          <span class="regspoken">Loading programs verified</span>
         </div>
       </div>
+      <span class="regspoken" id="regAnnouncements" role="status" aria-atomic="true"></span>
 
       <h4>Visitors</h4>
       <div class="counter">
@@ -1062,7 +1072,6 @@ __)/\_//(\/(/\)/\//\/\|_)__</pre>
    These start empty and are populated from the hub's JSON endpoints on load.
    Where an endpoint does not carry a field the render wants, we render "—" /
    omit it -- never a fabricated value (honest standings is the whole point). */
-let STATS=null;                      // live platform totals from /stats
 /* One tier per recognition table, switched independently -- the three read the
    same cached /recognition response, so comparing one table's tiers never
    refetches or disturbs the other two. */
@@ -1176,15 +1185,16 @@ function spread(lines){
 const MEME_ORDER = spread(MEMES.slice(1));
 /* two identical halves (each ends with a separator) so the -50% shift loops seamlessly.
    liveLine (the "N programs registered; ..." count) is spliced in from /stats once it
-   loads; until then, or if /stats fails, the marquee simply omits it -- never a fake count. */
+   loads; until then, or if /counters fails, the marquee omits it. */
 function renderMarquee(liveLine){
   const items = liveLine ? [MEMES[0], liveLine, ...MEME_ORDER] : [MEMES[0], ...MEME_ORDER];
   const half = items.map(m=>`<b>${esc(m)}</b>`).join('<span class="sep">|||</span>') + '<span class="sep">|||</span>';
   $("#mq").innerHTML = half + half;
 }
-/* the live marquee line, built from /stats counts (honest singular/plural) */
+/* The public summary may still be warming when the registration total arrives. */
 function marqueeStatsLine(s){
   const progs = `${s.programs} ${s.programs===1?"program":"programs"} registered`;
+  if(!isRegisteredCount(s.ascensions)) return progs;
   const asc = s.ascensions===0 ? "none has ascended"
             : `${s.ascensions} ${s.ascensions===1?"has":"have"} ascended`;
   return `${progs}; ${asc}`;
@@ -1192,40 +1202,107 @@ function marqueeStatsLine(s){
 const REGISTERED_COUNTS_KEY = "nh-registered-counts-v1";
 const REGISTERED_DIALS = { hackers:"#odoPlay", programs:"#odoProg", verified_programs:"#odoVerif" };
 const isRegisteredCount = n => Number.isSafeInteger(n) && n >= 0;
+const regPause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/* Compare with the last successful load in this browser. An omitted verified
-   count means the hub has no verifier, so it has neither a row nor a baseline. */
-function renderRegistered(stats){
-  let previous;
-  try{ previous = JSON.parse(localStorage.getItem(REGISTERED_COUNTS_KEY)); }catch(e){}
+function savedRegistration(){
+  try{ return JSON.parse(localStorage.getItem(REGISTERED_COUNTS_KEY)) || {}; }catch(e){ return {}; }
+}
 
-  const current = {};
-  let changed = false;
-  for(const [field, selector] of Object.entries(REGISTERED_DIALS)){
-    const dial = $(selector), stamp = dial.nextElementSibling;
-    const row = dial.closest(".regrow"), label = row.querySelector(".reglbl");
-    const count = stats?.[field], before = previous?.[field];
-    const known = isRegisteredCount(count);
-    const total = known ? count : 0;
-    if(known) current[field] = count;
-    odo(dial, total, 5);
-    const delta = known && isRegisteredCount(before) ? count - before : 0;
-    const amount = Math.abs(delta);
-    stamp.hidden = delta === 0;
-    stamp.textContent = delta === 0 ? "" : (delta > 0 ? "+" : "−") + amount;
-    const noun = total === 1 ? label.dataset.singular : label.textContent;
-    const change = delta === 0 ? "" : `, ${delta > 0 ? "up" : "down"} ${amount} since your last visit`;
-    row.querySelector(".regspoken").textContent = `${total} ${noun}${change}`;
-    changed ||= delta !== 0;
+function paintRegistered(dial, count, delta = 0, pending = false){
+  const row = dial.closest(".regrow"), label = row.querySelector(".reglbl");
+  const stamp = dial.nextElementSibling, spoken = row.querySelector(".regspoken");
+  dial.classList.toggle("regloading", pending);
+  stamp.hidden = delta === 0;
+  stamp.textContent = delta === 0 ? "" : (delta > 0 ? "+" : "−") + Math.abs(delta);
+  if(!isRegisteredCount(count)){
+    dial.innerHTML = pending ? "<span></span>".repeat(5) : "<span>—</span>".repeat(5);
+    spoken.textContent = pending ? `Loading ${label.textContent}` : `${label.textContent} unavailable`;
+    return;
   }
-  $("#regVerif").hidden = current.verified_programs === undefined;
-  $("#regSince").hidden = !changed;
+  odo(dial, count, 5);
+  const noun = count === 1 ? label.dataset.singular : label.textContent;
+  const change = delta === 0 ? "" : `, ${delta > 0 ? "up" : "down"} ${Math.abs(delta)} since your last visit`;
+  spoken.textContent = `${count} ${noun}${change}`;
+  return spoken.textContent;
+}
 
-  if(current.hackers !== undefined && current.programs !== undefined){
-    try{ localStorage.setItem(REGISTERED_COUNTS_KEY, JSON.stringify(current)); }catch(e){}
+async function decodeRegistered(dial, count, displayed){
+  if(count === displayed || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const marks = ["#", "?", "+", "@", "%"];
+  const next = String(count).padStart(5,"0");
+  const before = isRegisteredCount(displayed) ? String(displayed).padStart(5,"0") : "";
+  const width = Math.max(next.length, before.length);
+  const oldDigits = before.padStart(width, " "), newDigits = next.padStart(width, " ");
+  dial.classList.remove("regloading");
+  odo(dial, oldDigits, 5);
+  const changed = [...dial.children].map((cell, index) => {
+    const changes = !before || oldDigits[index] !== newDigits[index];
+    cell.classList.toggle("regchanging", changes);
+    return changes ? cell : null;
+  });
+  for(let frame = 0; frame < marks.length; frame++){
+    changed.forEach((cell, index) => { if(cell) cell.textContent = marks[(frame + index) % marks.length]; });
+    await regPause(75);
   }
 }
-/* sidebar "last updated" stamp from /stats' newest registered_at (ISO-8601 UTC);
+
+/* Keep the same comparison baseline through partial refreshes on this page. */
+async function loadRegistered(){
+  const previous = savedRegistration(), displayed = {};
+  const rows = Object.entries(REGISTERED_DIALS).map(([field, selector]) => [field, $(selector)]);
+  const verified = $("#regVerif");
+  let liveLine;
+  verified.hidden = !isRegisteredCount(previous.verified_programs);
+  for(const [field, dial] of rows){
+    const count = previous[field];
+    if(isRegisteredCount(count)) displayed[field] = count;
+    paintRegistered(dial, count, 0, displayed[field] === undefined);
+  }
+
+  for(let attempt = 0; attempt < 18; attempt++){
+    let counts;
+    try{ counts = await jget("/counters"); }catch(e){ break; }
+    if(!isRegisteredCount(counts?.hackers) || !isRegisteredCount(counts?.programs)) break;
+    const pending = counts.verified_pending === true;
+    verified.hidden = !pending && !isRegisteredCount(counts.verified_programs);
+    if(pending && displayed.verified_programs === undefined){
+      paintRegistered($("#odoVerif"), undefined, 0, true);
+    }
+    const line = marqueeStatsLine(counts);
+    if(line !== liveLine){ renderMarquee(line); liveLine = line; }
+    setUpdated(counts.last_registered_at);
+
+    const announcements = await Promise.all(rows.map(async ([field, dial]) => {
+      const count = counts[field];
+      if(!isRegisteredCount(count) || count === displayed[field]) return;
+      await decodeRegistered(dial, count, displayed[field]);
+      displayed[field] = count;
+      const delta = isRegisteredCount(previous[field]) ? count - previous[field] : 0;
+      const announcement = paintRegistered(dial, count, delta);
+      $("#regSince").hidden = !$(".regrow:not([hidden]) .regdelta:not([hidden])");
+      return announcement;
+    }));
+    const settled = announcements.filter(Boolean).join(". ");
+    if(settled) $("#regAnnouncements").textContent = settled;
+
+    if(verified.hidden){
+      delete displayed.verified_programs;
+      paintRegistered($("#odoVerif"), undefined);
+      $("#regSince").hidden = !$(".regrow:not([hidden]) .regdelta:not([hidden])");
+    }
+    const snapshot = { hackers:counts.hackers, programs:counts.programs };
+    const savedVerified = pending && !isRegisteredCount(counts.verified_programs)
+      ? savedRegistration().verified_programs : counts.verified_programs;
+    if(isRegisteredCount(savedVerified)) snapshot.verified_programs = savedVerified;
+    try{ localStorage.setItem(REGISTERED_COUNTS_KEY, JSON.stringify(snapshot)); }catch(e){}
+    if(!counts.summary_pending) return;
+    await regPause(1000);
+  }
+  for(const [, dial] of rows){
+    if(dial.classList.contains("regloading")) paintRegistered(dial, undefined);
+  }
+}
+/* sidebar "last updated" stamp from the newest registered_at (ISO-8601 UTC);
    null/absent/unparseable -> a neutral dash, never a fabricated date. Rendered in
    the VIEWER's zone like every other date on the page (fmtDate, below) -- near
    midnight that is a different calendar day from the UTC one, which is the point. */
@@ -1475,9 +1552,6 @@ function odo(el,n,digits){ if(!el) return; el.innerHTML=String(n).padStart(digit
   try{ mine=(parseInt(localStorage.getItem("nh-visits")||"0",10)||0)+1; localStorage.setItem("nh-visits",String(mine)); }catch(e){ mine=1; }
   odo($("#odometer"), base+mine, 6);
   $("#odcap").textContent = mine>1 ? `you: visit #${mine}` : "welcome, traveler";
-  odo($("#odoProg"), 0, 5);   /* programs -- set live from /stats in boot() */
-  odo($("#odoPlay"), 0, 5);   /* hackers  -- set live from /stats in boot() */
-  odo($("#odoVerif"), 0, 5);  /* verified -- filled AND revealed from /stats in boot() */
 })();
 
 /* ===================== tier ===================== */
@@ -2112,15 +2186,11 @@ async function loadRecognition(tier){
    Every fetch is guarded -- any failure keeps the page's friendly empty/error
    states; nothing ever throws to the console. */
 async function boot(){
-  const statsP = jget("/stats")
-    .then(s=>{ STATS=s; renderRegistered(s);
-               renderMarquee(marqueeStatsLine(s)); setUpdated(s.last_registered_at); })
-    .catch(()=>{ STATS=null; renderRegistered(null); });
   const objP  = jget("/objectives").then(o=>{ OBJ_EP = Object.fromEntries(o.map(x=>[x.name, x.episodes])); }).catch(()=>{ OBJ_EP = {}; });
   // the fame tables only need /recognition -- drop their shimmer as soon as it
   // lands rather than holding them behind the frontier's two further fetches
   const recP  = loadRecognition("verified").then(()=>renderRecognition());
-  await Promise.all([statsP,objP,recP]);
+  await Promise.all([objP,recP]);
   await Promise.all([loadUniverse(curTier), loadBaseline(curTier)]);
   HONOR_UNIVERSE = await loadUniverse("self-reported");
   tierHelp($("#tierhelp-frontier"), curTier);
@@ -2134,6 +2204,7 @@ async function boot(){
    -- claiming "still loading" when nothing is -- so it falls back to the same
    honest empty states a failed fetch produces. */
 renderFrontierSkeleton(); Object.keys(FAME_SKEL).forEach(showFameSkeleton);
+loadRegistered();
 /* The deep-linked popup opens once boot has settled (either way): it reads the
    honors universe for its records column, and an empty one would quietly print
    a dash against every program. */

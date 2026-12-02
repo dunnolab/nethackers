@@ -10,7 +10,7 @@
  * It stubs window.fetch with canned JSON matching the post-redesign FastAPI
  * endpoint shapes -- every collection enveloped as {..., rows:[...]}, program
  * rows carrying the opaque program_id + reference{repo,commit}:
- *   /stats, /baseline (single objects), /objectives (bare array),
+ *   /counters, /baseline (single objects), /objectives (bare array),
  *   /recognition (single object: {contributors, breakthroughs, recent}),
  *   /elites?scope=generalist (enveloped, program_id rows),
  *   /board?scope=<identity> (enveloped, program_id rows, no episodes),
@@ -158,7 +158,7 @@ function ownerPrograms(owner, limit, total) {
 function router(path) {
   const [route, query] = path.split("?");
   const params = new URLSearchParams(query || "");
-  if (route === "/stats") return { programs: 2, hackers: 2, ascensions: 0, verified_programs: 1, last_registered_at: "2026-08-27T09:30:00+00:00" };
+  if (route === "/counters") return { programs: 2, hackers: 2, ascensions: 0, verified_programs: 1, last_registered_at: "2026-08-27T09:30:00+00:00" };
   if (route === "/baseline") return BASELINE;
   if (route === "/objectives") return IDENTITIES.map((n) => ({ name: n, episodes: 15 }));
   if (route === "/recognition") return RECOGNITION;
@@ -213,7 +213,7 @@ async function pass1() {
   const fetched = [];
   const dom = makeDom((p) => { fetched.push(p); return Promise.resolve({ ok: true, status: 200, json: async () => router(p) }); }, errors);
   const { document } = dom.window;
-  await sleep(200);
+  await sleep(450);
   const q = (s) => document.querySelector(s), qa = (s) => [...document.querySelectorAll(s)];
 
   // frontier: every per-identity cell has a value (program or floor), 73 total.
@@ -230,7 +230,7 @@ async function pass1() {
   ok(!fetched.some((p) => /^\/programs(\?|$)/.test(p) && !/[?&]owner=/.test(p)),
      "boot does not fetch an unowned page of /programs to index");
 
-  // masthead marquee + sidebar freshness stamp read live from /stats
+  // masthead marquee + sidebar freshness stamp read live from /counters
   const mq = q("#mq").textContent;
   ok(/2 programs registered/.test(mq), "marquee shows the live program count (2)");
   ok(/none has ascended/.test(mq), "marquee: 'none has ascended' when ascensions=0");
@@ -242,8 +242,8 @@ async function pass1() {
   ok(/^27 Aug 2026, 18:30 /.test(firstDate), `the log prints 09:30Z on the viewer's clock (got "${firstDate}")`);
   ok(/GMT\+9|UTC\+09/.test(firstDate), `...and names the zone rather than leaving it ambiguous (got "${firstDate}")`);
 
-  // sidebar "programs verified" row: painted from /stats' verified_programs
-  ok(!q("#regVerif").hidden, "the verified row is shown when /stats reports a count");
+  // sidebar "programs verified" row: painted from /counters' verified_programs
+  ok(!q("#regVerif").hidden, "the verified row is shown when /counters reports a count");
   ok(q("#odoVerif").textContent === "00001", "the verified odometer shows the live count (1)");
 
   // Recognition tables start compact and expand independently in five-row pages.
@@ -524,8 +524,8 @@ async function pass3() {
     ok(/Could not load/.test(q("#"+kind).textContent), kind+" reports a load failure, not an empty ledger");
     ok(!!q("#"+kind+" button"), kind+" offers a retry");
   }
-  // honesty: /stats failed -> the marquee omits the count line and the freshness stamp stays a neutral dash
-  ok(!/programs registered/.test(q("#mq").textContent), "marquee omits the stats line when /stats fails");
+  // A failed /counters request leaves the initial marquee and freshness stamp.
+  ok(!/programs registered/.test(q("#mq").textContent), "marquee omits the stats line when /counters fails");
   ok(q("#updated") && q("#updated").textContent.trim() === "—", "last-updated is a neutral dash offline");
   ok(q("#regVerif").hidden, "the verified row stays hidden when /stats fails");
   ok(errors.length === 0, "no console/jsdom errors" + (errors.length ? ": " + errors.join(" | ") : ""));
@@ -888,7 +888,7 @@ async function pass8() {
   const errors = [];
   const noVerifier = (p) => {
     const body = router(p);
-    if (p.split("?")[0] === "/stats") { const { verified_programs, ...rest } = body; return rest; }
+    if (p.split("?")[0] === "/counters") { const { verified_programs, ...rest } = body; return rest; }
     return body;
   };
   const dom = makeDom((p) => Promise.resolve({ ok: true, status: 200, json: async () => noVerifier(p) }), errors);
@@ -909,8 +909,8 @@ async function passRegisteredDeltas() {
   let saved = null;
   async function visit(stats, { seed = saved, storageBlocked = false, writeBlocked = false } = {}) {
     const fetchImpl = async (path) => {
-      if (path === "/stats" && !stats) return { ok: false, status: 503 };
-      return { ok: true, json: async () => path === "/stats" ? stats : router(path) };
+      if (path === "/counters" && !stats) return { ok: false, status: 503 };
+      return { ok: true, json: async () => path === "/counters" ? stats : router(path) };
     };
     const dom = makeDom(fetchImpl, errors, undefined, (window) => {
       if (storageBlocked) {
@@ -924,7 +924,7 @@ async function passRegisteredDeltas() {
         window.Storage.prototype.setItem = () => { throw new window.DOMException("Storage is full", "QuotaExceededError"); };
       }
     });
-    await sleep(60);
+    await sleep(450);
     const { document } = dom.window;
     const stamps = [...document.querySelectorAll(".regdelta:not([hidden])")];
     const result = {
@@ -940,7 +940,7 @@ async function passRegisteredDeltas() {
     return result;
   }
 
-  const first = router("/stats");
+  const first = router("/counters");
   const second = { ...first, hackers: 6, programs: 1 };
   let visitResult = await visit(first);
   ok(visitResult.hackers === "00002" && !visitResult.stamps && !visitResult.hint,
@@ -958,7 +958,8 @@ async function passRegisteredDeltas() {
   ok(!visitResult.stamps && !visitResult.hint, "reloading the same counts clears the stamps");
 
   visitResult = await visit(null);
-  ok(!visitResult.stamps && !visitResult.hint, "a failed stats request shows no stamps");
+  ok(!visitResult.stamps && !visitResult.hint && visitResult.hackers === "00006",
+     "a failed counters request keeps saved totals visible");
   visitResult = await visit({ ...second, hackers: 7, verified_programs: 0 });
   ok(visitResult.stamps === "+1,−1", "a failed load preserves the comparison, and verified zero is valid");
   visitResult = await visit({ ...second, verified_programs: 2 });
@@ -986,6 +987,42 @@ async function passRegisteredDeltas() {
   ok(errors.length === 0, "no console/jsdom errors" + (errors.length ? ": " + errors.join(" | ") : ""));
 }
 
+async function passIndependentCounters() {
+  console.log("\n== the live counters settle with the dashboard still pending ==");
+  const errors = [], fetched = [];
+  let release, releaseVerified, counterRequests = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const verifiedGate = new Promise(resolve => { releaseVerified = resolve; });
+  const dom = makeDom(path => {
+    fetched.push(path);
+    return path === "/counters" ? (++counterRequests === 1 ? gate : verifiedGate) : new Promise(() => {});
+  }, errors);
+  const q = s => dom.window.document.querySelector(s);
+  ok(q("#odoPlay").classList.contains("regloading"), "first visit starts with loading cells");
+  ok(q("#odoPlay").textContent === "", "loading cells do not show fake totals");
+  const { verified_programs, ...publicCounts } = router("/counters");
+  release({ ok: true, json: async () => ({ ...publicCounts, verified_pending: true, summary_pending: true }) });
+  await sleep(120);
+  ok(/[#?+@%]/.test(q("#odoPlay").textContent), "arriving digits briefly decode through NetHack glyphs");
+  await sleep(600);
+  ok(q("#odoPlay").textContent === "00002", "hackers settle before other requests return");
+  ok(q("#odoProg").textContent === "00002", "reported programs settle before boards");
+  ok(q("#regAnnouncements[role='status']")?.textContent === "2 hackers. 2 programs reported",
+     "settled totals are announced together through a live region");
+  ok(!q("#regVerif").hidden && q("#odoVerif").classList.contains("regloading"),
+     "only the verified row keeps loading while its summary warms");
+  releaseVerified({ ok: true, json: async () => ({ ...publicCounts, verified_programs }) });
+  await sleep(1250);
+  ok(q("#odoVerif").textContent === "00001" && !q("#odoVerif").classList.contains("regloading"),
+     "verified programs settle when their summary arrives");
+  ok(q("#regAnnouncements[role='status']")?.textContent === "1 program verified",
+     "a later verified total is announced on its own");
+  ok(!q(".regdelta:not([hidden])"), "first-visit partial refreshes do not produce stamps");
+  ok(!fetched.includes("/stats"), "web boot skips the full stats aggregate");
+  ok(errors.length === 0, "no console/jsdom errors");
+  dom.window.close();
+}
+
 await pass1();
 await pass2();
 await pass3();
@@ -997,6 +1034,7 @@ await pass6();
 await pass7();
 await pass8();
 await passRegisteredDeltas();
+await passIndependentCounters();
 checkDictvizRandomWiring();
 console.log("\n" + (failures === 0 ? "ALL PASSED" : failures + " CHECK(S) FAILED"));
 process.exit(failures === 0 ? 0 : 1);

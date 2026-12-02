@@ -69,7 +69,7 @@ const PROGRAM = {
 
 function canned(route, params) {
   if (route === "/hackers/random") return { n: Number(params.get("n")), rows: RANDOM_HACKERS };
-  if (route === "/stats") return { programs: 3, hackers: 3, verified_programs: 1, last_registered_at: PROGRAM.registered_at };
+  if (route === "/counters") return { programs: 3, hackers: 3, verified_programs: 1, last_registered_at: PROGRAM.registered_at };
   if (route === "/objectives") return [];
   // one contributor, so the Hackers table has a row to compare the runners against
   if (route === "/recognition") return {

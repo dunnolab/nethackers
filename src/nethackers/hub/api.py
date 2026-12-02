@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
@@ -84,6 +84,7 @@ from nethackers.hub.views.achievements import (
 from nethackers.hub.views.baseline import read_baseline
 from nethackers.hub.views.boards import aggregate_board, board, resolve_scope
 from nethackers.hub.views.brief import render_brief
+from nethackers.hub.views.counters import read_counters
 from nethackers.hub.views.elites import read_elites
 from nethackers.hub.views.hackers import hacker_board, leaders as hackers_leaders
 from nethackers.hub.views.programs import count_programs, get_program, list_programs
@@ -396,6 +397,14 @@ def create_app(
         # omits ``verified_programs`` entirely rather than reporting a 0 it
         # cannot stand behind.
         return read_stats(store, epoch=_epoch())
+
+    @app.get("/counters")
+    def counters(tasks: BackgroundTasks, response: Response) -> dict[str, Any]:
+        counts, refresh = read_counters(store, epoch=_epoch())
+        response.headers["Cache-Control"] = "no-store"
+        for source in refresh:
+            tasks.add_task(source.refresh, store)
+        return counts
 
     @app.get("/baseline")
     def baseline(tier: str = "self-reported") -> dict[str, Any]:
