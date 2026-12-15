@@ -40,7 +40,8 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Any
+from threading import Lock
+from typing import Any, TypeVar
 from urllib.parse import quote
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
@@ -239,6 +240,28 @@ def _bearer_token(authorization: str | None) -> str:
     raise HTTPException(status_code=401, detail="missing or malformed Authorization header")
 
 
+_T = TypeVar("_T")
+
+
+def _cached_by_tier(store: Store, read: Callable[[str], _T]) -> Callable[[str], _T]:
+    """Keep one result per homepage tier per worker, never arbitrary query keys."""
+    locks = {tier: Lock() for tier in ("self-reported", VERIFIED)}
+    results: dict[str, tuple[int, _T]] = {}
+
+    def get(tier: str) -> _T:
+        if tier not in locks:
+            return read(tier)
+        # Coalesce simultaneous misses. Stamp BEFORE reading so a commit
+        # during the scan forces a fresh read on the next request.
+        with locks[tier]:
+            version = store.data_version()
+            if tier not in results or results[tier][0] != version:
+                results[tier] = version, read(tier)
+            return results[tier][1]
+
+    return get
+
+
 def create_app(
     store: Store,
     auth: AuthProvider,
@@ -411,13 +434,20 @@ def create_app(
         _source_guard(tier)
         return read_baseline(store, tier=tier, epoch=_epoch())
 
+    cached_recognition = _cached_by_tier(
+        store, lambda tier: read_recognition(store, tier=tier, epoch=_epoch())
+    )
+    cached_generalists = _cached_by_tier(
+        store, lambda tier: read_elites(store, scope="generalist", tier=tier, epoch=_epoch())
+    )
+
     @app.get("/recognition")
     def recognition(tier: str = "self-reported") -> dict[str, Any]:
         # Compound object -- {generated_at, contributors, breakthroughs, recent}
         # -- three readings of one advance log, for the website's Total Impact,
         # Recent Improvements and Greatest Breakthroughs tables.
         _source_guard(tier)
-        return read_recognition(store, tier=tier, epoch=_epoch())
+        return cached_recognition(tier)
 
     @app.get("/progress")
     def progress(scope: str | None = None, tier: str = "self-reported") -> dict[str, Any]:
@@ -451,7 +481,10 @@ def create_app(
     def elites(scope: str = "generalist", tier: str = "self-reported") -> dict[str, Any]:
         _source_guard(tier)
         try:
-            rows = read_elites(store, scope=scope, tier=tier, epoch=_epoch())
+            if scope == "generalist":
+                rows = cached_generalists(tier)
+            else:
+                rows = read_elites(store, scope=scope, tier=tier, epoch=_epoch())
         except ValueError as e:
             raise HTTPException(status_code=404, detail=f"unknown scope: {scope!r}") from e
         return envelope(rows, scope=scope, tier=tier,
