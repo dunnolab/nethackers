@@ -265,6 +265,7 @@ table.grid caption{ text-align:left; background:var(--indigo); color:#fff; font-
 .famelog{ font-size:.75rem !important; }
 .famelog td{ font-variant-numeric:tabular-nums; }
 .emptyblock{ color:#777780;  font-size:.78rem; }
+.snapshot-time{ display:block; margin-top:.4rem; font-size:.72rem; color:#60606a; }
 
 /* Loading shimmer -- the churning-glyph placeholder from `.ghavatar .dungeon`,
    reused for table cells whose value is still in flight. A single shared JS
@@ -1801,7 +1802,16 @@ function renderFrontier(){
    step (`breakthroughs`). Every table's caption and column shape comes from
    FAME_SKEL, so the skeleton and the real header can never drift apart. */
 function renderRecognition(){ Object.keys(FAME_SKEL).forEach(renderFame); }
-function renderFame(kind){ (kind==="impact"?renderImpact:renderLog)(kind); }
+function renderFame(kind){
+  (kind==="impact"?renderImpact:renderLog)(kind);
+  const tier=FAME_TIER.find(([group])=>group===kind)[1]();
+  const at=FAME_BY_TIER[tier]?.generated_at;
+  if(!at) return;
+  const stamp=document.createElement("time");
+  stamp.className="snapshot-time"; stamp.dateTime=at;
+  stamp.textContent="Results as of "+fmtDate(at);
+  $(FAME_SKEL[kind].el).append(stamp);
+}
 
 /* An advance is credited to the moment the hacker REGISTERED the program, so
    both logs tell the same story on either tier. What the private tier cannot

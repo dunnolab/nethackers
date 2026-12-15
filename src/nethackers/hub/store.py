@@ -235,6 +235,57 @@ CREATE TABLE IF NOT EXISTS sidebar_counters (
 """
 
 
+def _init_recognition(conn: sqlite3.Connection) -> None:
+    # Keep the hot revision rows separate from the much larger JSON payloads.
+    conn.execute("""CREATE TABLE IF NOT EXISTS recognition_revisions (
+        tier TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS recognition_snapshots (
+        tier TEXT PRIMARY KEY, scope TEXT, revision INTEGER NOT NULL DEFAULT -1, payload TEXT
+    )""")
+    for name in ("self-reported", "verified"):
+        conn.execute("INSERT OR IGNORE INTO recognition_revisions(tier) VALUES (?)", (name,))
+        conn.execute("INSERT OR IGNORE INTO recognition_snapshots(tier) VALUES (?)", (name,))
+
+    # Genesis moves the public tables AND their triggers to the archive. Clear
+    # both snapshots (verified also joins solutions) and fence out old replays.
+    if conn.execute("""SELECT 1 FROM sqlite_master WHERE type='trigger'
+                       AND name='recognition_atoms_insert' AND tbl_name <> 'atoms'""").fetchone():
+        conn.execute("UPDATE recognition_revisions SET revision = revision + 1")
+        conn.execute("""UPDATE recognition_snapshots SET scope=NULL, payload=NULL,
+            revision=(SELECT revision FROM recognition_revisions r
+                      WHERE r.tier=recognition_snapshots.tier)""")
+        for table in ("atoms", "baseline_atoms", "solutions"):
+            for event in ("insert", "delete", "update"):
+                conn.execute(f"DROP TRIGGER IF EXISTS recognition_{table}_{event}")
+
+    for table, tier in (("atoms", "self-reported"), ("baseline_atoms", "self-reported"),
+                        ("verified_atoms", "verified"), ("verified_baseline_atoms", "verified"),
+                        ("solutions", None)):
+        where = f"WHERE tier = '{tier}'" if tier else ""
+        for event in ("insert", "delete", "update"):
+            when = ""
+            if table == "solutions":
+                # New registrations have no scores yet. Only replay tiers
+                # whose join to a previously scored program could change.
+                digests = {"insert": "NEW.digest", "delete": "OLD.digest",
+                           "update": "OLD.digest, NEW.digest"}[event]
+                where = f"""WHERE (tier='self-reported' AND EXISTS (
+                    SELECT 1 FROM atoms WHERE solution_digest IN ({digests})
+                )) OR (tier='verified' AND EXISTS (
+                    SELECT 1 FROM verified_atoms WHERE solution_digest IN ({digests})
+                ))"""
+                if event == "update":
+                    when = "WHEN " + " OR ".join(
+                        f"OLD.{col} IS NOT NEW.{col}"
+                        for col in ("digest", "repo", "commit_sha", "registered_at")
+                    )
+            conn.execute(f"""CREATE TRIGGER IF NOT EXISTS recognition_{table}_{event}
+                AFTER {event} ON {table} {when} BEGIN
+                    UPDATE recognition_revisions SET revision = revision + 1 {where};
+                END""")
+
+
 def _init_sidebar_counters(conn: sqlite3.Connection) -> None:
     """Track changes even when another worker or a rolled-back hub writes the DB."""
     conn.execute(_SIDEBAR_COUNTERS_DDL)
@@ -689,6 +740,7 @@ class Store:
                 ON verified_attempts(solution_digest, secret_fingerprint, arena_major, id DESC)
             """)
             _init_sidebar_counters(self._conn)
+            _init_recognition(self._conn)
 
     def genesis(self) -> dict[str, int]:
         """Archive the live PUBLIC tables and recreate them empty.
@@ -741,6 +793,7 @@ class Store:
                 conn.execute(ddl)
             _restore_program_id_shape(conn)
             _init_sidebar_counters(conn)
+            _init_recognition(conn)
         logger.info("genesis: archived %s", counts)
         return counts
 

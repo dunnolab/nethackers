@@ -69,6 +69,8 @@ def read_recognition(
     the newest advances are different sets, so slicing one pre-sorted list for
     both would make "newest" mean "newest among the biggest ``limit``".
     """
+    # The snapshot reflects the start of the replay, not its completion.
+    generated_at = datetime.now(UTC).isoformat()
     source = source_for(tier, epoch)
     baseline_groups: dict[str, list[float]] = {}
     for atom in source.iter_baseline_atoms(store):
@@ -182,7 +184,7 @@ def read_recognition(
         return [{**row, "at": row["at"].isoformat()} for row in rows[:limit]]
 
     return {
-        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_at": generated_at,
         "contributors": contributors[:limit],
         "breakthroughs": _wire(breakthroughs),
         "recent": _wire(recent),

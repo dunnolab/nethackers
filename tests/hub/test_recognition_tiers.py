@@ -6,6 +6,10 @@ identities have a program result and no floor yet, where that default would
 assert "the floor is zero" -- inflating total impact by the program's whole
 score and claiming a breakthrough past 0.0."""
 
+import json
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Event
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +25,7 @@ from nethackers.hub.store import Store
 from nethackers.hub.verify import VerifierConfig
 from nethackers.hub.views.elites import read_elites
 from nethackers.hub.views.recognition import read_recognition
+from nethackers.hub.views.recognition_snapshots import RecognitionSnapshots
 from nethackers.hub.views.source import Epoch
 
 FLOORED = "val-dwa-law-fem"      # has a verified AA floor
@@ -96,34 +101,145 @@ def _client(store, *, verifier):
 
 def test_route_tier_param(store):
     cfg = VerifierConfig(tokens=frozenset({"tok"}), secret=SECRET, seeds=SEEDS)
-    client = _client(store, verifier=cfg)
-    verified = client.get("/recognition?tier=verified").json()
-    assert verified["contributors"][0]["owner"] == "sam"
-    assert client.get("/recognition").json()["contributors"] == []  # nothing self-reported
-    assert '"seed"' not in client.get("/recognition?tier=verified").text
+    with _client(store, verifier=cfg) as client:
+        verified = client.get("/recognition?tier=verified").json()
+        assert verified["contributors"][0]["owner"] == "sam"
+        assert client.get("/recognition").json()["contributors"] == []  # nothing self-reported
+        assert '"seed"' not in client.get("/recognition?tier=verified").text
 
 
-@pytest.mark.parametrize(("route", "reader"), [
-    ("recognition", read_recognition), ("elites", read_elites),
-])
-def test_homepage_reuses_reads_until_another_connection_commits(store, route, reader):
+def test_elites_reuses_reads_until_another_connection_commits(store):
     cfg = VerifierConfig(tokens=frozenset({"tok"}), secret=SECRET, seeds=SEEDS)
-    url = f"/{route}?tier=verified"
+    url = "/elites?tier=verified"
     with _client(store, verifier=cfg) as client, patch(
-        f"nethackers.hub.api.read_{route}", wraps=reader
+        "nethackers.hub.api.read_elites", wraps=read_elites
     ) as scan:
         first = client.get(url).json()
         assert client.get(url).status_code == 200
         assert scan.call_count == 1
-        assert client.get(f"/{route}").status_code == 200
+        assert client.get("/elites").status_code == 200
         assert scan.call_count == 2  # separate public tier
 
         with store.conn as conn:
             conn.execute("DELETE FROM verified_atoms")
         after = client.get(url).json()
-        field = "contributors" if route == "recognition" else "rows"
-        assert first[field] and not after[field]
+        assert first["rows"] and not after["rows"]
         assert scan.call_count == 3
+
+
+REPLAY = "nethackers.hub.views.recognition_snapshots.read_recognition"
+
+
+def test_snapshots_survive_restart_and_only_refresh_the_changed_tier(store, tmp_path):
+    cfg = VerifierConfig(tokens=frozenset({"tok"}), secret=SECRET, seeds=SEEDS)
+    url = "/recognition?tier=verified"
+    with _client(store, verifier=cfg) as client:
+        first = client.get(url).json()
+        expected = read_recognition(store, tier="verified", epoch=_epoch())
+        expected["generated_at"] = first["generated_at"]
+        assert first == expected
+    worker = Store(tmp_path / "hub.db")
+    worker.init_schema()
+    snapshots = RecognitionSnapshots(worker, _epoch())
+    with patch(REPLAY, wraps=read_recognition) as scan, _client(worker, verifier=cfg) as client:
+        with store.conn as conn:
+            conn.execute("UPDATE sidebar_counters SET revision=revision+1")
+        snapshots.refresh()
+        assert client.get(url).json() == first
+        scan.assert_not_called()
+        with store.conn as conn:
+            conn.execute("DELETE FROM verified_atoms")
+        assert client.get(url).json() == first
+        with patch(REPLAY, side_effect=RuntimeError("replay failed")):
+            snapshots.refresh()
+        assert client.get(url).json() == first
+        snapshots.refresh()
+        assert not client.get(url).json()["contributors"]
+        scan.assert_called_once_with(worker, tier="verified", epoch=_epoch())
+
+
+@pytest.mark.parametrize("change", [{"seeds": (333,)}, {"secret_fingerprint": "new"},
+                                    {"arena_major": ARENA_MAJOR + 1}])
+def test_incompatible_epoch_never_reads_previous_snapshot(store, change):
+    original = RecognitionSnapshots(store, _epoch())
+    original.refresh()
+    rotated = RecognitionSnapshots(store, replace(_epoch(), **change))
+    assert rotated.get("verified") is None
+    rotated.refresh()
+    assert not json.loads(rotated.get("verified"))["contributors"]
+    assert original.get("verified") is None
+
+
+def test_replay_does_not_block_reads_or_lose_concurrent_writes(store):
+    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots.refresh()
+    old = snapshots.get("verified")
+    with store.conn as conn:
+        conn.execute("UPDATE verified_baseline_atoms SET progression=0.3")
+    started, release = Event(), Event()
+
+    def pause(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return read_recognition(*args, **kwargs)
+
+    with ThreadPoolExecutor(1) as pool, patch(REPLAY, side_effect=pause) as replay:
+        future = pool.submit(snapshots.refresh)
+        try:
+            assert started.wait(5)
+            with store.conn as conn:
+                conn.execute("DELETE FROM verified_atoms")
+            RecognitionSnapshots(store, _epoch()).refresh()
+            assert snapshots.get("verified") == old
+            assert replay.call_count == 1
+        finally:
+            release.set()
+        future.result()
+    assert json.loads(snapshots.get("verified"))["contributors"][0]["impact"] == 0.2
+    snapshots.refresh()
+    assert not json.loads(snapshots.get("verified"))["contributors"]
+
+
+def test_initial_failure_does_not_expose_an_old_epoch_and_can_recover(store):
+    RecognitionSnapshots(store, _epoch()).refresh()
+    cfg = VerifierConfig(tokens=frozenset({"tok"}), secret="rotated", seeds=SEEDS)
+    url = "/recognition?tier=verified"
+    with patch(REPLAY, side_effect=RuntimeError("replay failed")), _client(
+        store, verifier=cfg
+    ) as client:
+        assert client.get(url).status_code == 503
+        assert client.get("/recognition").status_code == 200
+    with _client(store, verifier=cfg) as client:
+        assert not client.get(url).json()["contributors"]
+
+
+def test_registration_only_refreshes_tiers_with_affected_results(store):
+    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots.refresh()
+    with patch(REPLAY, wraps=read_recognition) as replay:
+        store.upsert_solution("new", repo="r", commit_sha="a", owner="new", root=".",
+                              entrypoint="bot.py", registered_at="2026-01-02T00:00:00Z")
+        with store.conn as conn:
+            conn.execute("UPDATE solutions SET registered_at=registered_at")
+        snapshots.refresh()
+        replay.assert_not_called()
+        with store.conn as conn:
+            conn.execute("UPDATE solutions SET repo='updated' WHERE digest='sha256:a'")
+        snapshots.refresh()
+        replay.assert_called_once_with(store, tier="verified", epoch=_epoch())
+    assert json.loads(snapshots.get("verified"))["recent"][0]["reference"]["repo"] == "updated"
+
+
+def test_genesis_clears_snapshots_and_tracks_new_public_results(store):
+    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots.refresh()
+    store.genesis()
+    assert snapshots.get("self-reported") is None
+    snapshots.refresh()
+    store.insert_baseline_atoms([_atom("aa", "aa", FLOORED, 1, 0.2, tier="baseline")])
+    with patch(REPLAY, wraps=read_recognition) as replay:
+        snapshots.refresh()
+        replay.assert_called_once_with(store, tier="self-reported", epoch=_epoch())
 
 
 def test_route_503s_without_a_verifier(store):
