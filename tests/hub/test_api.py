@@ -230,7 +230,8 @@ def test_stats_reads_empty(tmp_path: Any) -> None:
 
 def test_recognition_reads_empty(tmp_path: Any) -> None:
     client, _store = _app(tmp_path)
-    response = client.get("/recognition")
+    with client:
+        response = client.get("/recognition")
     assert response.status_code == 200
     body = response.json()
     assert body.pop("generated_at")  # ISO 8601 as-of, present on every response

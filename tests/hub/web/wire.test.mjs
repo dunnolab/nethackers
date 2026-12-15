@@ -247,6 +247,9 @@ async function pass1() {
   ok(q("#odoVerif").textContent === "00001", "the verified odometer shows the live count (1)");
 
   // Recognition tables start compact and expand independently in five-row pages.
+  ok(["impact", "recent", "breakthroughs"].every(kind =>
+       q(`#${kind} time`)?.dateTime === RECOGNITION.generated_at),
+     "all three tables display the generation time of their recognition snapshot");
   ok(qa("#impact tbody tr").length === 5, "total impact initially shows the top 5");
   ok(qa("#recent tbody tr").length === 5, "recent improvements initially shows the latest 5");
   ok(qa("#breakthroughs tbody tr").length === 5, "breakthrough log initially shows the biggest 5");

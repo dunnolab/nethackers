@@ -38,7 +38,8 @@ def client(tmp_path):
         arena_major=1,
     )
     cfg = VerifierConfig(tokens=frozenset({"tok"}), secret=SECRET, seeds=HIDDEN_SEEDS)
-    return TestClient(create_app(s, LocalStubAuth({"t": "sam"}), verifier=cfg))
+    with TestClient(create_app(s, LocalStubAuth({"t": "sam"}), verifier=cfg)) as client:
+        yield client
 
 
 @pytest.mark.parametrize("path", [
@@ -52,7 +53,10 @@ def client(tmp_path):
     "/verify/overview",
 ])
 def test_no_public_route_leaks_a_hidden_seed(client, path):
-    body = client.get(path).text
+    response = client.get(path)
+    if path.startswith("/recognition"):
+        assert response.status_code == 200
+    body = response.text
     for seed in HIDDEN_SEEDS:
         assert str(seed) not in body, f"{path} leaked hidden seed {seed}"
 

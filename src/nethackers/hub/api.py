@@ -31,6 +31,7 @@ needs. ``GET /elites`` resolves its own ``?scope=`` purely via
 
 from __future__ import annotations
 
+import asyncio
 import html as _html
 import json
 import os
@@ -92,6 +93,7 @@ from nethackers.hub.views.hackers import hacker_board, leaders as hackers_leader
 from nethackers.hub.views.programs import count_programs, get_program, list_programs
 from nethackers.hub.views.progress import read_progress
 from nethackers.hub.views.recognition import read_recognition
+from nethackers.hub.views.recognition_snapshots import RecognitionSnapshots
 from nethackers.hub.views.solution import read_solution_frontier
 from nethackers.hub.views.source import VERIFIED, Epoch, VerificationUnavailable, source_for
 from nethackers.hub.views.stats import read_stats
@@ -437,20 +439,26 @@ def create_app(
         _source_guard(tier)
         return read_baseline(store, tier=tier, epoch=_epoch())
 
-    cached_recognition = _cached_by_tier(
-        store, lambda tier: read_recognition(store, tier=tier, epoch=_epoch())
-    )
+    snapshots = RecognitionSnapshots(store, _epoch())
+    app.router.add_event_handler("startup", snapshots.start)
+    app.router.add_event_handler("shutdown", snapshots.stop.set)
     cached_generalists = _cached_by_tier(
         store, lambda tier: read_elites(store, scope="generalist", tier=tier, epoch=_epoch())
     )
 
-    @app.get("/recognition")
-    def recognition(tier: str = "self-reported") -> dict[str, Any]:
+    @app.get("/recognition", response_model=dict[str, Any])
+    async def recognition(tier: str = "self-reported") -> dict[str, Any] | Response:
         # Compound object -- {generated_at, contributors, breakthroughs, recent}
         # -- three readings of one advance log, for the website's Total Impact,
         # Recent Improvements and Greatest Breakthroughs tables.
         _source_guard(tier)
-        return cached_recognition(tier)
+        if tier not in snapshots.scopes:
+            return await run_in_threadpool(read_recognition, store, tier=tier, epoch=_epoch())
+        # Don't queue the small snapshot lookup behind full database scans.
+        payload = await asyncio.to_thread(snapshots.get, tier)
+        if payload is None:
+            raise HTTPException(status_code=503, detail="Recognition is not ready yet")
+        return Response(content=payload, media_type="application/json")
 
     @app.get("/progress")
     def progress(scope: str | None = None, tier: str = "self-reported") -> dict[str, Any]:

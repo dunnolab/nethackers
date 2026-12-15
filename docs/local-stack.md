@@ -45,9 +45,24 @@ reduced motion, the totals appear directly. Fixture totals stay steady on a
 fresh local hub.
 
 The frontier becomes interactive without waiting for the recognition tables.
-Each hub worker keeps the latest `/recognition` and generalist `/elites`
-results for each tier in memory. The first request after a database change
-recomputes the requested result, even if another worker made the change.
+Each hub worker caches generalist `/elites` results per tier in memory. The
+first request after a database change recomputes that result.
+
+Total Impact, Recent Improvements and Greatest Breakthroughs share one
+`/recognition` snapshot per tier in SQLite. The hub builds missing snapshots
+at startup, before accepting requests. All workers then serve the same saved
+results, including after a restart. The time below each table is the start of
+its replay, not the time you opened the page.
+
+Workers check for changes every 30 seconds. Only one can replay at a time.
+Episode and baseline writes mark their tier for refresh; changes to program
+references or registration times affect both tiers. Poll votes, sidebar
+refreshes and verifier attempts do not trigger a replay. While a refresh runs
+or if it fails, the last complete snapshot remains available. A write during a
+replay is picked up on the next pass. Reload the page to see new results.
+Changing the verification secret, arena major or seed set requires a new
+verified snapshot. If there is no compatible snapshot and the initial replay
+fails, the endpoint returns 503 until a retry succeeds.
 
 ## Run the loop
 
