@@ -381,6 +381,10 @@ ARENA_MAJOR_BY_DIGEST: dict[str, int] = {
     # Scoring and image recipes match v0.37.12; the lockfile only bumps the
     # project version. Keep the linux/amd64 manifest at arena major 2.
     "sha256:2b07f0a3b9b754328a021e83ac51662ef8dc6cbb949863496a5e51ea2870e815": 2,
+    # v0.37.14 moves recognition replay off the homepage request path.
+    # Scoring and image recipes match v0.37.13; only the project version
+    # changed in the lockfile. The linux/amd64 manifest stays at major 2.
+    "sha256:81469ced5683a38339ba88b16dacf5039f51a3d12af2782923533d21f71b19fb": 2,
 }
 
 

@@ -6,14 +6,14 @@ from __future__ import annotations
 
 ARENA_IMAGE = (
     "ghcr.io/dunnolab/nethackers-arena@sha256:"
-    "2b07f0a3b9b754328a021e83ac51662ef8dc6cbb949863496a5e51ea2870e815"
+    "81469ced5683a38339ba88b16dacf5039f51a3d12af2782923533d21f71b19fb"
 )
 MUTATOR_IMAGE = (
     "ghcr.io/dunnolab/nethackers-mutator@sha256:"
-    "267258c028f57198d1a9da63505fa7256140f05523a264e65e7c98814dd8b711"
+    "eac08a4685ad523996c818dbade84c95779b61376bc6a9db335db21c6d5a19fe"
 )
 NLE_BASE_IMAGE = (
     "ghcr.io/dunnolab/nethackers-nle-base@sha256:"
-    "e39e99ef203125d99ac7f615de1e2220f8ce2b163b7d8710f46c952c0cc11388"
+    "efb0f4b6c5fd5ee874037363a25bba06ceee5652176b4d5ac3bdf4569f8e0270"
 )
-MUTATOR_INPUTS = "sha256:5686ac9054448b9d373671e612c54928d2272877628f1aa76347d841bbd9ea18"
+MUTATOR_INPUTS = "sha256:ab4a58f94be50a3e3d6e4422275e8de1013f0decabc798f7ee7871261ef1fb25"
