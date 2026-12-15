@@ -47,10 +47,11 @@ program is on the hub: `GET /verify/overview` and, with the token,
 
 1. `GET /verify/config`: the secret and the seed list, kept in memory.
 2. `GET /verify/candidates`: up to `--limit` programs (default 8), least
-   covered first. Fully covered programs are skipped, and so are programs
-   whose last attempt was `build_failed` (could not be cloned) or `crashed`
-   (the arena failed on any identity, a transient host hiccup included); an
-   `infra_error` (the hub failed during submission) stays retryable.
+   covered first, breaking ties by program ID. The hub counts only current
+   seeds and checks the latest attempt for the current secret and arena major
+   in one SQLite query. Fully covered programs are skipped, as are programs
+   whose latest attempt failed with `build_failed`, `crashed` or `hung`.
+   An `infra_error` (the hub failed during submission) stays retryable.
 3. For each: pull at `repo@commit`, evaluate all 73 identities through the
    ordinary arena path, submit each identity's atoms as it finishes.
 4. An empty list sleeps 30 s. A hub error on those two GETs backs off from

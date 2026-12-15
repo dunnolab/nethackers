@@ -681,7 +681,13 @@ class Store:
                 "arena_major migration skipped %d verified_attempts row(s) "
                 "whose evaluator_image is unclassified", counts.skipped,
             )
+        # The arena-major migration can rebuild verified_attempts, so this
+        # index must be created after it (including on existing hubs).
         with self._conn:
+            self._conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_verified_attempts_latest
+                ON verified_attempts(solution_digest, secret_fingerprint, arena_major, id DESC)
+            """)
             _init_sidebar_counters(self._conn)
 
     def genesis(self) -> dict[str, int]:

@@ -37,13 +37,12 @@ import hashlib
 import logging
 import math
 from dataclasses import dataclass, replace
-from typing import Any
 
 from nethackers.arena.seeds import secret_fingerprint as _fingerprint
 from nethackers.arena_version import major_for
 from nethackers.contracts.models import Evidence
 from nethackers.hub.atoms import evidence_to_atoms
-from nethackers.hub.ids import AUTOASCEND_ID, program_id as _program_id
+from nethackers.hub.ids import AUTOASCEND_ID
 from nethackers.hub.objectives import IDENTITIES
 from nethackers.hub.store import Store
 from nethackers.hub.validate import (
@@ -52,6 +51,7 @@ from nethackers.hub.validate import (
     WrongArenaMajor,
     classified_major,
 )
+from nethackers.hub.views.source import VERIFIED, Epoch, source_for
 
 logger = logging.getLogger(__name__)
 
@@ -389,27 +389,35 @@ def verify_candidates(store, *, secret_fingerprint, arena_major: int, seeds, lim
     the least-covered (and, among ties, lowest program_id) programs come
     first; only the first ``limit`` are returned.
     """
-    seed_set = frozenset(seeds)
     total = len(IDENTITIES) * len(seeds)
-    out: list[dict[str, Any]] = []
-    for sol in store.iter_solutions():
-        digest = sol["digest"]
-        latest = store.latest_verified_attempt(
-            digest, secret_fingerprint=secret_fingerprint, arena_major=arena_major
+    if not total or not limit:
+        return []
+    epoch = Epoch(secret_fingerprint, arena_major, tuple(seeds))
+    where, params = source_for(VERIFIED, epoch).where()
+    failures = ", ".join("?" for _ in _DETERMINISTIC)
+    # The unique atom index covers the entire count. Keep solutions with no
+    # atoms, and use the latest attempt by id, not the latest *failure*.
+    rows = store.conn.execute(f"""
+        WITH coverage AS (
+            SELECT solution_digest, COUNT(*) AS done
+            FROM verified_atoms WHERE {where}
+            GROUP BY solution_digest
         )
-        if latest and latest["status"] == "failed" and latest["failure_kind"] in _DETERMINISTIC:
-            continue
-        atoms = store.iter_verified_atoms(
-            solution_digest=digest, secret_fingerprint=secret_fingerprint,
-            arena_major=arena_major,
-        )
-        done = len([a for a in atoms if a.seed in seed_set])
-        if done >= total:
-            continue
-        out.append({
-            "program_id": _program_id(digest),
-            "reference": {"repo": sol["repo"], "commit": sol["commit_sha"]},
-            "coverage": {"done": done, "total": total},
-        })
-    out.sort(key=lambda r: (r["coverage"]["done"], r["program_id"]))
-    return out[:limit]
+        SELECT s.program_id, s.repo, s.commit_sha, COALESCE(c.done, 0) AS completed
+        FROM solutions s LEFT JOIN coverage c ON c.solution_digest = s.digest
+        WHERE COALESCE(c.done, 0) < ? AND NOT COALESCE((
+            SELECT status = 'failed' AND failure_kind IN ({failures})
+            FROM verified_attempts
+            WHERE solution_digest = s.digest AND secret_fingerprint = ? AND arena_major = ?
+            ORDER BY id DESC LIMIT 1
+        ), 0)
+        ORDER BY completed, s.program_id LIMIT ?
+    """, (*params, total, *_DETERMINISTIC, secret_fingerprint, arena_major,
+          limit if 0 < limit < 2**63 else -1))
+    out = [{
+        "program_id": pid,
+        "reference": {"repo": repo, "commit": commit},
+        "coverage": {"done": done, "total": total},
+    } for pid, repo, commit, done in rows]
+    # The API historically accepts negative limits as Python slice bounds.
+    return out[:limit] if limit < 0 else out
