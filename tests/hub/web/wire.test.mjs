@@ -631,7 +631,12 @@ async function pass5() {
   let gate, release;
   const arm = () => { gate = new Promise((r) => { release = r; }); };
   arm();
-  const dom = makeDom((p) => gate.then(() => ({ ok: true, status: 200, json: async () => router(p) })), errors);
+  let releaseFame;
+  const fameGate = new Promise(r => { releaseFame = r; });
+  const dom = makeDom((p) => gate.then(async () => {
+    if (p === '/recognition?tier=verified') await fameGate;
+    return { ok: true, status: 200, json: async () => router(p) };
+  }), errors);
   const { document } = dom.window;
   const q = (s) => document.querySelector(s), qa = (s) => [...document.querySelectorAll(s)];
   const glyphs = (sel) => qa(sel).map((e) => e.textContent).join("");
@@ -702,8 +707,12 @@ async function pass5() {
   ok(!qa("#rolegrid .shim").some((e) => /dpos|dneg|asc|floor/.test(e.closest("td").className)),
      "a churning number never carries the heat/delta styling a real standing earns");
 
-  // (c) data lands -> every placeholder is gone, replaced by the real render
+  // (c) the frontier must not wait for the full recognition replay.
   release();
+  await sleep(100);
+  ok(qa('#rolegrid tr.frontierrow').length === 73 && !!q('#impact .shim'),
+     'frontier is interactive while recognition is still pending');
+  releaseFame();
   await sleep(200);
   ok(qa(".shim").length === 0, "no placeholder survives the real render");
   ok(qa("#rolegrid td.vv:not(.hval)").length === 73, "frontier renders its 73 real cells after boot");

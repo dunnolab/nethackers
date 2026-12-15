@@ -2187,15 +2187,16 @@ async function loadRecognition(tier){
    states; nothing ever throws to the console. */
 async function boot(){
   const objP  = jget("/objectives").then(o=>{ OBJ_EP = Object.fromEntries(o.map(x=>[x.name, x.episodes])); }).catch(()=>{ OBJ_EP = {}; });
-  // the fame tables only need /recognition -- drop their shimmer as soon as it
-  // lands rather than holding them behind the frontier's two further fetches
-  const recP  = loadRecognition("verified").then(()=>renderRecognition());
-  await Promise.all([objP,recP]);
-  await Promise.all([loadUniverse(curTier), loadBaseline(curTier)]);
-  HONOR_UNIVERSE = await loadUniverse("self-reported");
+  // Only the universe needs episode counts. Render each section as soon as
+  // its data arrives; the public records are only needed by hacker popups.
+  const recP = loadRecognition("verified").then(()=>renderRecognition());
   tierHelp($("#tierhelp-frontier"), curTier);
   FAME_TIER.forEach(([group,get])=>tierHelp($(`#tierhelp-${group}`), get()));
-  renderFrontier(); renderRecognition();
+  await objP;
+  await Promise.all([loadUniverse(curTier), loadBaseline(curTier)]);
+  renderFrontier();
+  HONOR_UNIVERSE = await loadUniverse("self-reported");
+  await recP;
 }
 /* Draw the placeholders synchronously, before boot()'s first await, so the
    grid and all three fame tables are in the FIRST paint rather than appearing

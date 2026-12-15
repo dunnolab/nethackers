@@ -603,6 +603,20 @@ class Store:
     def __init__(self, db_path: str | Path) -> None:
         self._db_path = str(db_path)
         self._local = threading.local()
+        self._observer: sqlite3.Connection | None = None
+        self._observer_lock = threading.Lock()
+
+    def data_version(self) -> int:
+        """Change token for this store, including commits by other workers.
+
+        SQLite's data_version is comparable only on the same connection and
+        excludes that connection's own commits. Keep one serialized observer
+        separate from all the thread-local readers and writers.
+        """
+        with self._observer_lock:
+            if self._observer is None:
+                self._observer = sqlite3.connect(self._db_path, check_same_thread=False)
+            return int(self._observer.execute("PRAGMA data_version").fetchone()[0])
 
     @property
     def _conn(self) -> sqlite3.Connection:

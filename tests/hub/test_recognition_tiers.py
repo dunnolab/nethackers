@@ -6,6 +6,8 @@ identities have a program result and no floor yet, where that default would
 assert "the floor is zero" -- inflating total impact by the program's whole
 score and claiming a breakthrough past 0.0."""
 
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,6 +19,7 @@ from nethackers.hub.api import create_app
 from nethackers.hub.auth import LocalStubAuth
 from nethackers.hub.store import Store
 from nethackers.hub.verify import VerifierConfig
+from nethackers.hub.views.elites import read_elites
 from nethackers.hub.views.recognition import read_recognition
 from nethackers.hub.views.source import Epoch
 
@@ -98,6 +101,29 @@ def test_route_tier_param(store):
     assert verified["contributors"][0]["owner"] == "sam"
     assert client.get("/recognition").json()["contributors"] == []  # nothing self-reported
     assert '"seed"' not in client.get("/recognition?tier=verified").text
+
+
+@pytest.mark.parametrize(("route", "reader"), [
+    ("recognition", read_recognition), ("elites", read_elites),
+])
+def test_homepage_reuses_reads_until_another_connection_commits(store, route, reader):
+    cfg = VerifierConfig(tokens=frozenset({"tok"}), secret=SECRET, seeds=SEEDS)
+    url = f"/{route}?tier=verified"
+    with _client(store, verifier=cfg) as client, patch(
+        f"nethackers.hub.api.read_{route}", wraps=reader
+    ) as scan:
+        first = client.get(url).json()
+        assert client.get(url).status_code == 200
+        assert scan.call_count == 1
+        assert client.get(f"/{route}").status_code == 200
+        assert scan.call_count == 2  # separate public tier
+
+        with store.conn as conn:
+            conn.execute("DELETE FROM verified_atoms")
+        after = client.get(url).json()
+        field = "contributors" if route == "recognition" else "rows"
+        assert first[field] and not after[field]
+        assert scan.call_count == 3
 
 
 def test_route_503s_without_a_verifier(store):

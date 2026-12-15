@@ -39,6 +39,11 @@ glyphs before a signed stamp shows the change since the previous visit. With
 reduced motion, the totals appear directly. Fixture totals stay steady on a
 fresh local hub.
 
+The frontier becomes interactive without waiting for the recognition tables.
+Each hub worker keeps the latest `/recognition` and generalist `/elites`
+results for each tier in memory. The first request after a database change
+recomputes the requested result, even if another worker made the change.
+
 ## Run the loop
 
 ```bash
