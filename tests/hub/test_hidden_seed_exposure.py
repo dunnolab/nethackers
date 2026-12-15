@@ -50,11 +50,12 @@ def client(tmp_path):
     f"/elites?scope={IDENT}&tier=verified",
     "/baseline?tier=verified",
     "/recognition?tier=verified",
+    "/frontier?tier=verified",
     "/verify/overview",
 ])
 def test_no_public_route_leaks_a_hidden_seed(client, path):
     response = client.get(path)
-    if path.startswith("/recognition"):
+    if path.startswith(("/recognition", "/frontier")):
         assert response.status_code == 200
     body = response.text
     for seed in HIDDEN_SEEDS:

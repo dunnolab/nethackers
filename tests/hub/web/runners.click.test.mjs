@@ -77,8 +77,8 @@ function canned(route, params) {
     breakthroughs: [],
     recent: [],
   };
-  if (route === "/baseline") return { per_identity: {}, progression: null };
-  if (route === "/elites" || route === "/board" || route === "/programs") return { rows: [PROGRAM], total: 1 };
+  if (route === "/frontier") return { rows: [PROGRAM], baseline: { per_identity: {}, overall: null } };
+  if (route === "/board" || route === "/programs") return { rows: [PROGRAM], total: 1 };
   if (route === "/poll") return { votes: [] };
   if (/^\/programs\/[^/]+\/identities$/.test(route)) return { rows: [], total: 0 };
   if (/^\/programs\/[^/]+$/.test(route)) return PROGRAM;

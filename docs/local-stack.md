@@ -44,19 +44,21 @@ glyphs before a signed stamp shows the change since the previous visit. With
 reduced motion, the totals appear directly. Fixture totals stay steady on a
 fresh local hub.
 
-The frontier becomes interactive without waiting for the recognition tables.
-Each hub worker caches generalist `/elites` results per tier in memory. The
-first request after a database change recomputes that result.
+The frontier and recognition tables load independently from SQLite snapshots.
+`GET /frontier?tier=verified` (or `self-reported`, the default) returns the
+usual list envelope with one winning row per scored identity, plus `baseline`
+from the same database read. The page shows the snapshot time below the grid.
+CLI and agent callers still get current results from `/elites` and `/baseline`.
 
-Total Impact, Recent Improvements and Greatest Breakthroughs share one
-`/recognition` snapshot per tier in SQLite. The hub builds missing snapshots
+Total Impact, Recent Improvements and Greatest Breakthroughs share a separate
+`/recognition` snapshot per tier. The hub builds missing snapshots
 at startup, before accepting requests. All workers then serve the same saved
 results, including after a restart. The time below each table is the start of
 its replay, not the time you opened the page.
 
 Workers check for changes every 30 seconds. Only one can replay at a time.
 Episode and baseline writes mark their tier for refresh; changes to program
-references or registration times affect both tiers. Poll votes, sidebar
+references, owners or registration times affect tiers with scored results. Poll votes, sidebar
 refreshes and verifier attempts do not trigger a replay. While a refresh runs
 or if it fails, the last complete snapshot remains available. A write during a
 replay is picked up on the next pass. Reload the page to see new results.
