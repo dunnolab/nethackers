@@ -373,6 +373,10 @@ ARENA_MAJOR_BY_DIGEST: dict[str, int] = {
     # source and image recipes match v0.37.10. The lockfile changes only the
     # project version. Keep the new linux/amd64 manifest at arena major 2.
     "sha256:6f745beaf02f2b94d5072511a5f1b452c075a4e3db916403eb62457bc2fef050": 2,
+    # v0.37.12 caches hub reads and changes homepage loading. Scoring source
+    # and image recipes match v0.37.11; only the project version changed in
+    # the lockfile. The linux/amd64 manifest stays at arena major 2.
+    "sha256:2b324d44a7a10edc57752a49b4c3bf75b760c0c718ee8095b48195015f0de514": 2,
 }
 
 
