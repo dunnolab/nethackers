@@ -45,6 +45,7 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
@@ -111,10 +112,7 @@ _SITE_URL = "https://nethackers.dunnolab.ai"
 
 def _served_page() -> str:
     """The page as it goes out on the wire. Stamps the masthead {{version}}
-    from the installed package at serve time, so it can never drift from
-    pyproject the way a hardcoded string does. Read per-request (like
-    ``_dict_audio_path``) -- cheap, and a pure function of the file + package
-    metadata."""
+    from the installed package when the worker loads the HTML."""
     return _INDEX.read_text(encoding="utf-8").replace("{{version}}", _pkg_version("nethackers"))
 
 
@@ -317,8 +315,13 @@ def create_app(
         except VerificationUnavailable as e:
             raise HTTPException(status_code=503, detail=str(e)) from e
 
+    # Keep the liveness probe, static pages and in-memory catalog independent
+    # of the bounded thread pool used by long SQLite reads. Do file I/O once
+    # at app construction, never on the event loop during a request.
+    page = _served_page()
+
     @app.get("/healthz")
-    def healthz() -> dict[str, str]:
+    async def healthz() -> dict[str, str]:
         # `auth` is additive (offline-identity/effective-identity feature): an
         # old client that only reads "status" is unaffected; a new client
         # reads it to show the hub's effective identity instead of a bare 401
@@ -330,7 +333,7 @@ def create_app(
         return render_brief(store, epoch=_epoch(), version=_pkg_version("nethackers"))
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-    def index(request: Request) -> Response:
+    async def index(request: Request) -> Response:
         """Two representations of one resource, chosen by Accept (design
         2026-09-16). HTML is the default for everyone who did not explicitly
         ask for markdown, including `*/*` (I1).
@@ -341,15 +344,15 @@ def create_app(
         makes putting a CDN in front safe later.
         """
         if prefers_markdown(request.headers.get("accept")):
-            return Response(content=_brief(),
+            return Response(content=await run_in_threadpool(_brief),
                             media_type="text/markdown; charset=utf-8",
                             headers={"Vary": "Accept"})
-        return Response(content=_served_page(),
+        return Response(content=page,
                         media_type="text/html; charset=utf-8",
                         headers={"Vary": "Accept"})
 
     @app.get("/h/{username}", response_class=HTMLResponse)
-    def hacker_page(username: str) -> str:
+    async def hacker_page(username: str) -> str:
         """The deep link behind a hacker popup: the same single page as ``/``,
         which reads the handle back off the path and opens the popup itself.
         Deliberately no DB lookup -- an unregistered handle still gets the
@@ -358,7 +361,7 @@ def create_app(
 
         Not content-negotiated: it is a human deep link, and an agent that
         wants the data has /index.md and the JSON reads."""
-        return _hacker_card(_served_page(), username)
+        return _hacker_card(page, username)
 
     @app.api_route("/index.md", methods=["GET", "HEAD"], include_in_schema=False)
     @app.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
@@ -454,7 +457,7 @@ def create_app(
         return read_progress(store, scope=scope, tier=tier)
 
     @app.get("/objectives")
-    def list_objectives() -> list[dict[str, Any]]:
+    async def list_objectives() -> list[dict[str, Any]]:
         return [
             {
                 "name": spec.name,
@@ -822,8 +825,8 @@ def create_default_app() -> FastAPI:
 def _limit_worker_threads(app: FastAPI, total: int) -> None:
     """Cap the threadpool FastAPI runs this package's sync handlers in.
 
-    Every handler here is a sync ``def``, so each request occupies a worker
-    thread doing almost pure Python (rows -> objects -> JSON). AnyIO's
+    Database handlers occupy a worker thread doing mostly Python work
+    (rows -> objects -> JSON). AnyIO's
     default of 40 lets 40 such threads fight over the GIL, and measured
     throughput *falls* as load rises -- 7.1 page views/s at one client down
     to 0.4/s at ten, a convoy, not saturation. Capping the pool keeps

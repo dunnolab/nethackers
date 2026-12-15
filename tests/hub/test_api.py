@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import anyio
+import httpx
 from fastapi.testclient import TestClient
 
 from nethackers._image_pins import ARENA_IMAGE
@@ -94,6 +96,23 @@ def test_healthz(tmp_path: Any) -> None:
     # only checks "status" is unaffected.
     client, _store = _app(tmp_path)
     assert client.get("/healthz").json() == {"status": "ok", "auth": "offline"}
+
+
+async def test_static_routes_do_not_queue_behind_database_reads(tmp_path: Any) -> None:
+    client, _ = _app(tmp_path)
+    transport = httpx.ASGITransport(app=client.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://hub") as http:
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        original = limiter.total_tokens
+        try:
+            # Reserve the only worker slot as if a long-running query held it.
+            limiter.total_tokens = 1
+            async with limiter:
+                with anyio.fail_after(2):
+                    for path in ("/healthz", "/", "/h/sam", "/objectives"):
+                        assert (await http.get(path)).status_code == 200
+        finally:
+            limiter.total_tokens = original
 
 
 def test_healthz_reports_github_mode_for_a_real_auth_provider(tmp_path: Any) -> None:
