@@ -27,6 +27,11 @@ here, `nethackers --prod`.
 Without a prior `make stack`, `make hub` starts a directory-named project on
 port 8000 while the CLI still points at production. Run `make stack` first.
 
+The hub loads `src/nethackers/hub/web/index.html` once per worker. Run
+`make hub` again after editing the page. The HTML, `/healthz` and `/objectives`
+can respond while all database workers are busy. Markdown requests still read
+live data from the database.
+
 The dashboard loads its Registered counters from `/counters` independently of
 the boards. Hacker and reported totals are read live. SQLite stores shared
 summaries for verified programs and ascensions. Hub workers refresh them after
