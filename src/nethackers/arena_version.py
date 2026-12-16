@@ -385,6 +385,10 @@ ARENA_MAJOR_BY_DIGEST: dict[str, int] = {
     # Scoring and image recipes match v0.37.13; only the project version
     # changed in the lockfile. The linux/amd64 manifest stays at major 2.
     "sha256:81469ced5683a38339ba88b16dacf5039f51a3d12af2782923533d21f71b19fb": 2,
+    # v0.37.15 pairs homepage frontier winners with their baseline. Scoring
+    # and image recipes match v0.37.14; only the project version changed in
+    # the lockfile. The linux/amd64 manifest stays at major 2.
+    "sha256:8cd4eda789269bb7866e6e237ea74ba7241c2a26141bf21a848c64c0ccd9d8a8": 2,
 }
 
 
