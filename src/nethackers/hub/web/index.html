@@ -1583,8 +1583,8 @@ document.querySelectorAll("[data-tier-group='frontier']").forEach(b=>b.addEventL
   document.querySelectorAll("[data-tier-group='frontier']").forEach(x=>x.setAttribute("aria-pressed", x.dataset.tier===curTier?"true":"false"));
   tierHelp($("#tierhelp-frontier"), curTier);
   // a cached tier resolves in the same tick -- shimmering it would just flash
-  if(!UNIVERSE_BY_TIER[curTier]||!BASELINE_BY_TIER[curTier]) renderFrontierSkeleton();
-  await Promise.all([loadUniverse(curTier), loadBaseline(curTier)]);
+  if(!FRONTIER_BY_TIER[curTier]) renderFrontierSkeleton();
+  await loadUniverse(curTier);
   renderFrontier(); }));
 /* group -> its tier getter/setter, shared by the toggles and boot's tier help. */
 const FAME_TIER=[["impact",()=>impactTier,v=>impactTier=v],
@@ -1707,8 +1707,19 @@ function showFameSkeleton(kind){
 function renderFrontier(){
   const grid=$("#rolegrid"), note=$("#gridnote");
   grid.removeAttribute("aria-busy");     // set by renderFrontierSkeleton; real values now
-  const BASE=BASELINE_BY_TIER[curTier]||{per_identity:{},overall:null};
-  const UNI=UNIVERSE_BY_TIER[curTier]||{};
+  const snapshot=FRONTIER_BY_TIER[curTier];
+  if(!snapshot){
+    note.textContent="";
+    grid.innerHTML='<div class="emptyblock" role="status">Could not load the frontier. <button class="bevel" type="button">Retry</button></div>';
+    grid.querySelector("button").addEventListener("click",async()=>{
+      const tier=curTier;
+      renderFrontierSkeleton();
+      await loadUniverse(tier);
+      if(curTier===tier) renderFrontier();
+    });
+    return;
+  }
+  const BASE=snapshot.baseline, UNI=snapshot.universe;
   const per=BASE.per_identity||{};
   /* per-identity datum: state 'prog' (a program's best, heat-tinted), 'floor' (the dim
      AutoAscend floor, shown when nothing has touched the cell yet), or 'none'. aa is the
@@ -1785,6 +1796,7 @@ function renderFrontier(){
   note.innerHTML=`each cell = the <b>best result yet</b> for one identity &mdash; a program's mean where it beats <b>AutoAscend</b>, else the dim floor`
     +` &middot; <b>${prog}</b> of <b>${total}</b> led by a program, <b>${floor}</b> at the AutoAscend floor, <b>${total-prog-floor}</b> not yet measured`
     +baseLine;
+  showSnapshotTime(note,snapshot.generated_at);
   grid.querySelectorAll(".frontierrow").forEach(tr=>{
     const open=()=>openIdentity(tr.dataset.identity);
     tr.addEventListener("click",open);
@@ -1805,12 +1817,14 @@ function renderRecognition(){ Object.keys(FAME_SKEL).forEach(renderFame); }
 function renderFame(kind){
   (kind==="impact"?renderImpact:renderLog)(kind);
   const tier=FAME_TIER.find(([group])=>group===kind)[1]();
-  const at=FAME_BY_TIER[tier]?.generated_at;
+  showSnapshotTime($(FAME_SKEL[kind].el),FAME_BY_TIER[tier]?.generated_at);
+}
+function showSnapshotTime(host,at){
   if(!at) return;
   const stamp=document.createElement("time");
   stamp.className="snapshot-time"; stamp.dateTime=at;
   stamp.textContent="Results as of "+fmtDate(at);
-  $(FAME_SKEL[kind].el).append(stamp);
+  host.append(stamp);
 }
 
 /* An advance is credited to the moment the hacker REGISTERED the program, so
@@ -1980,7 +1994,7 @@ function identityDelta(v,aa){
   const d=v-aa; return {text:(d>0?"+":"")+d.toFixed(3),cls:d>0.0005?"dpos":(d<-0.0005?"dneg":"dz")};
 }
 async function openIdentity(identity){
-  const base=BASELINE_BY_TIER[curTier]||{per_identity:{}};
+  const base=FRONTIER_BY_TIER[curTier]?.baseline||{per_identity:{}};
   const aa=base.per_identity&&base.per_identity[identity];
   const pbody=pushDetail(`Frontier: ${identity}`, true);
   pbody.innerHTML=`<div class="popupstatus">Loading same-seed results&hellip;</div>`;
@@ -2151,26 +2165,21 @@ const jget = async p => { const r = await fetch(p); if(!r.ok) throw new Error(p+
 /* Frontier "universe" and AutoAscend floor, cached per tier so flipping the
    toggle never refetches. Both are read at the SAME tier and handed to the
    grid together -- the server pairs the floor to the tier, and the page must
-   not undo that by mixing a cached public floor into a private view. /elites
+   not undo that by mixing a cached public floor into a private view. /frontier
    has no episodes, so ep comes from /objectives (the honest per-identity
    batch size) -- falls back to the 15-episode identity batch if /objectives
    was unavailable. */
-const UNIVERSE_BY_TIER={}, BASELINE_BY_TIER={};
+const FRONTIER_BY_TIER={};
 async function loadUniverse(tier){
-  if(UNIVERSE_BY_TIER[tier]) return UNIVERSE_BY_TIER[tier];
+  if(FRONTIER_BY_TIER[tier]) return FRONTIER_BY_TIER[tier].universe;
   try{
-    const el=await jget(`/elites?scope=generalist&tier=${encodeURIComponent(tier)}`);
+    const el=await jget(`/frontier?tier=${encodeURIComponent(tier)}`);
     const uni={};
     for(const r of (el.rows||[])){ if(r.rank===1) uni[r.identity]={v:r.score,o:r.owner,d:r.program_id,ep:OBJ_EP[r.identity]!=null?OBJ_EP[r.identity]:15}; }
-    UNIVERSE_BY_TIER[tier]=uni;
-  }catch(e){ UNIVERSE_BY_TIER[tier]={}; }
-  return UNIVERSE_BY_TIER[tier];
-}
-async function loadBaseline(tier){
-  if(BASELINE_BY_TIER[tier]) return BASELINE_BY_TIER[tier];
-  try{ BASELINE_BY_TIER[tier]=await jget(`/baseline?tier=${encodeURIComponent(tier)}`); }
-  catch(e){ BASELINE_BY_TIER[tier]={owner:"autoascend",per_identity:{},overall:null}; }
-  return BASELINE_BY_TIER[tier];
+    FRONTIER_BY_TIER[tier]={universe:uni,baseline:el.baseline,generated_at:el.generated_at};
+    if(tier==="self-reported") HONOR_UNIVERSE=uni;
+    return uni;
+  }catch(e){ return {}; }
 }
 
 function renderRecognitionError(host,tier){
@@ -2203,9 +2212,9 @@ async function boot(){
   tierHelp($("#tierhelp-frontier"), curTier);
   FAME_TIER.forEach(([group,get])=>tierHelp($(`#tierhelp-${group}`), get()));
   await objP;
-  await Promise.all([loadUniverse(curTier), loadBaseline(curTier)]);
+  await loadUniverse(curTier);
   renderFrontier();
-  HONOR_UNIVERSE = await loadUniverse("self-reported");
+  await loadUniverse("self-reported");
   await recP;
 }
 /* Draw the placeholders synchronously, before boot()'s first await, so the

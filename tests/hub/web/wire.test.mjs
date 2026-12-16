@@ -10,9 +10,9 @@
  * It stubs window.fetch with canned JSON matching the post-redesign FastAPI
  * endpoint shapes -- every collection enveloped as {..., rows:[...]}, program
  * rows carrying the opaque program_id + reference{repo,commit}:
- *   /counters, /baseline (single objects), /objectives (bare array),
+ *   /counters (single object), /objectives (bare array),
  *   /recognition (single object: {contributors, breakthroughs, recent}),
- *   /elites?scope=generalist (enveloped, program_id rows),
+ *   /frontier (enveloped rank-one rows and their matching baseline),
  *   /board?scope=<identity> (enveloped, program_id rows, no episodes),
  *   /programs (enveloped list), /programs/{id} (single), /programs/{id}/identities
  *   (enveloped), /hackers/random (enveloped).
@@ -88,7 +88,7 @@ const TOUCHED = IDENTITIES.slice(0, 10);
 const REF_AAA = { repo: "github.com/dun/bot", commit: "aaacommit0000" };
 const REF_BBB = { repo: "github.com/ako/bot", commit: "bbbcommit0000" };
 
-// /elites?scope=generalist -> enveloped rank-1-per-identity rows (opaque program_id)
+// /frontier -> enveloped rank-1-per-identity rows (opaque program_id)
 const ELITES_ALL = { rows: TOUCHED.map((id, i) => ({
   rank: 1, identity: id, program_id: "prog_aaa", owner: "dun", score: 0.2 + i * 0.01, reference: REF_AAA,
 })) };
@@ -159,10 +159,9 @@ function router(path) {
   const [route, query] = path.split("?");
   const params = new URLSearchParams(query || "");
   if (route === "/counters") return { programs: 2, hackers: 2, ascensions: 0, verified_programs: 1, last_registered_at: "2026-08-27T09:30:00+00:00" };
-  if (route === "/baseline") return BASELINE;
+  if (route === "/frontier") return { ...ELITES_ALL, baseline: BASELINE, generated_at: "2026-08-27T09:00:00Z" };
   if (route === "/objectives") return IDENTITIES.map((n) => ({ name: n, episodes: 15 }));
   if (route === "/recognition") return RECOGNITION;
-  if (route === "/elites") return ELITES_ALL;
   if (route === "/hackers/random") return { n: Number(params.get("n")), rows: RANDOM_HACKERS };
   if (route === "/programs") {
     const owner = params.get("owner");
@@ -227,6 +226,9 @@ async function pass1() {
   // Boot must not pull a page of the registry to index client-side: that page
   // can never cover every ranked program (503 registered vs a 100-row page on
   // prod), and the rows that missed it rendered placeholder source/date cells.
+  ok(fetched.includes('/frontier?tier=verified') && !fetched.some(p => /^\/(elites|baseline)\b/.test(p)),
+     'homepage reads the paired frontier, never live rankings or a separate floor');
+  ok(q('#gridnote time')?.dateTime === '2026-08-27T09:00:00Z', 'frontier shows its own snapshot time');
   ok(!fetched.some((p) => /^\/programs(\?|$)/.test(p) && !/[?&]owner=/.test(p)),
      "boot does not fetch an unowned page of /programs to index");
 
@@ -345,8 +347,8 @@ async function pass2() {
   // painted the private tier's own numbers" apart from "the grid is still
   // showing a leftover public fetch". These shapes mirror what the page's own
   // fetch calls read -- that is what a frontend-only file can vouch for, not
-  // a claim about the live API: /elites and /board enveloped ({rows:[...]})
-  // with program_id + reference{repo,commit} rows; /baseline a bare
+  // a claim about the live API: /frontier and /board enveloped ({rows:[...]})
+  // with program_id + reference{repo,commit} rows; the embedded floor a bare
   // {owner, per_identity, overall} object.
   const PRIVATE_PER_IDENTITY = {};
   for (const id of IDENTITIES) PRIVATE_PER_IDENTITY[id] = { progression: 0.09, deepest: "Dlvl:6", episodes: 15 };
@@ -402,8 +404,7 @@ async function pass2() {
     const route = p.split("?")[0];
     const tier = new URLSearchParams(p.split("?")[1] || "").get("tier");
     if (tier === "verified") {
-      if (route === "/elites") return PRIVATE_ELITES;
-      if (route === "/baseline") return PRIVATE_BASELINE;
+      if (route === "/frontier") return { ...PRIVATE_ELITES, baseline: PRIVATE_BASELINE };
       if (route === "/board") return PRIVATE_BOARD;
     }
     if (route === "/recognition" && tier === "self-reported") return RECOGNITION_PUBLIC;
@@ -532,6 +533,25 @@ async function pass3() {
   ok(q("#updated") && q("#updated").textContent.trim() === "—", "last-updated is a neutral dash offline");
   ok(q("#regVerif").hidden, "the verified row stays hidden when /stats fails");
   ok(errors.length === 0, "no console/jsdom errors" + (errors.length ? ": " + errors.join(" | ") : ""));
+  dom.window.close();
+}
+
+async function passFrontierRetry() {
+  const errors = [];
+  let calls = 0;
+  const dom = makeDom(async path => {
+    if (path === '/frontier?tier=verified' && ++calls === 1) return {ok:false,status:503};
+    return {ok:true,json:async()=>router(path)};
+  }, errors);
+  const q = s => dom.window.document.querySelector(s);
+  await sleep(200);
+  ok(!!q('#rolegrid button') && !q('#rolegrid tr.frontierrow'),
+     'a missing snapshot offers retry instead of reporting an empty frontier');
+  q('#rolegrid button')?.click();
+  await sleep(150);
+  ok(calls === 2 && !!q('#rolegrid tr.frontierrow') && !!q('#gridnote time'),
+     'retry fetches a fresh frontier with its snapshot time');
+  ok(errors.length === 0, 'frontier retry has no unhandled errors');
   dom.window.close();
 }
 
@@ -734,7 +754,9 @@ async function pass5() {
   ok(/--d:\s*\d+ms/.test(q("#impact tbody tr").getAttribute("style") || ""),
      "real fame rows carry the stagger offset too");
 
-  // (d) an UNCACHED tier flips back to the skeleton; a cached one must not flash
+  // (d) Public records for popups now include the entire public grid. Evict
+  // that prefetch to exercise a genuinely uncached toggle.
+  dom.window.eval("delete FRONTIER_BY_TIER['self-reported']");
   arm();
   [...document.querySelectorAll("[data-tier-group='frontier']")].find((b) => b.dataset.tier === "self-reported").click();
   await sleep(0);
@@ -1038,6 +1060,7 @@ async function passIndependentCounters() {
 await pass1();
 await pass2();
 await pass3();
+await passFrontierRetry();
 await passRecognitionRetry();
 await passRecognitionRetryTierRace();
 await pass4();

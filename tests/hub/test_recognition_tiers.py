@@ -24,8 +24,8 @@ from nethackers.hub.auth import LocalStubAuth
 from nethackers.hub.store import Store
 from nethackers.hub.verify import VerifierConfig
 from nethackers.hub.views.elites import read_elites
+from nethackers.hub.views.homepage_snapshots import HomepageSnapshots
 from nethackers.hub.views.recognition import read_recognition
-from nethackers.hub.views.recognition_snapshots import RecognitionSnapshots
 from nethackers.hub.views.source import Epoch
 
 FLOORED = "val-dwa-law-fem"      # has a verified AA floor
@@ -127,7 +127,7 @@ def test_elites_reuses_reads_until_another_connection_commits(store):
         assert scan.call_count == 3
 
 
-REPLAY = "nethackers.hub.views.recognition_snapshots.read_recognition"
+REPLAY = "nethackers.hub.views.homepage_snapshots.read_recognition"
 
 
 def test_snapshots_survive_restart_and_only_refresh_the_changed_tier(store, tmp_path):
@@ -140,7 +140,7 @@ def test_snapshots_survive_restart_and_only_refresh_the_changed_tier(store, tmp_
         assert first == expected
     worker = Store(tmp_path / "hub.db")
     worker.init_schema()
-    snapshots = RecognitionSnapshots(worker, _epoch())
+    snapshots = HomepageSnapshots(worker, _epoch())
     with patch(REPLAY, wraps=read_recognition) as scan, _client(worker, verifier=cfg) as client:
         with store.conn as conn:
             conn.execute("UPDATE sidebar_counters SET revision=revision+1")
@@ -161,17 +161,19 @@ def test_snapshots_survive_restart_and_only_refresh_the_changed_tier(store, tmp_
 @pytest.mark.parametrize("change", [{"seeds": (333,)}, {"secret_fingerprint": "new"},
                                     {"arena_major": ARENA_MAJOR + 1}])
 def test_incompatible_epoch_never_reads_previous_snapshot(store, change):
-    original = RecognitionSnapshots(store, _epoch())
+    original = HomepageSnapshots(store, _epoch())
     original.refresh()
-    rotated = RecognitionSnapshots(store, replace(_epoch(), **change))
+    rotated = HomepageSnapshots(store, replace(_epoch(), **change))
+    assert rotated.get("verified", "frontier") is None
     assert rotated.get("verified") is None
     rotated.refresh()
     assert not json.loads(rotated.get("verified"))["contributors"]
     assert original.get("verified") is None
+    assert original.get("verified", "frontier") is None
 
 
 def test_replay_does_not_block_reads_or_lose_concurrent_writes(store):
-    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots = HomepageSnapshots(store, _epoch())
     snapshots.refresh()
     old = snapshots.get("verified")
     with store.conn as conn:
@@ -189,7 +191,7 @@ def test_replay_does_not_block_reads_or_lose_concurrent_writes(store):
             assert started.wait(5)
             with store.conn as conn:
                 conn.execute("DELETE FROM verified_atoms")
-            RecognitionSnapshots(store, _epoch()).refresh()
+            HomepageSnapshots(store, _epoch()).refresh()
             assert snapshots.get("verified") == old
             assert replay.call_count == 1
         finally:
@@ -201,7 +203,7 @@ def test_replay_does_not_block_reads_or_lose_concurrent_writes(store):
 
 
 def test_initial_failure_does_not_expose_an_old_epoch_and_can_recover(store):
-    RecognitionSnapshots(store, _epoch()).refresh()
+    HomepageSnapshots(store, _epoch()).refresh()
     cfg = VerifierConfig(tokens=frozenset({"tok"}), secret="rotated", seeds=SEEDS)
     url = "/recognition?tier=verified"
     with patch(REPLAY, side_effect=RuntimeError("replay failed")), _client(
@@ -214,7 +216,7 @@ def test_initial_failure_does_not_expose_an_old_epoch_and_can_recover(store):
 
 
 def test_registration_only_refreshes_tiers_with_affected_results(store):
-    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots = HomepageSnapshots(store, _epoch())
     snapshots.refresh()
     with patch(REPLAY, wraps=read_recognition) as replay:
         store.upsert_solution("new", repo="r", commit_sha="a", owner="new", root=".",
@@ -231,9 +233,11 @@ def test_registration_only_refreshes_tiers_with_affected_results(store):
 
 
 def test_genesis_clears_snapshots_and_tracks_new_public_results(store):
-    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots = HomepageSnapshots(store, _epoch())
     snapshots.refresh()
     store.genesis()
+    assert snapshots.get("self-reported", "frontier") is None
+    assert snapshots.get("verified", "frontier") is None
     assert snapshots.get("self-reported") is None
     snapshots.refresh()
     store.insert_baseline_atoms([_atom("aa", "aa", FLOORED, 1, 0.2, tier="baseline")])

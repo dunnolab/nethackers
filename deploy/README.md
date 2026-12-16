@@ -127,17 +127,17 @@ The hub migrates its schema at startup, in every worker
 older than a migration is untested. Before a release that changes the
 schema, take a backup, and treat `rollback` as a last resort.
 
-### First boot with recognition snapshots
+### First boot with homepage snapshots
 
-The first worker with a missing or incompatible recognition snapshot replays
-that tier before serving requests. Other workers share the result. Allow for
-both tiers on the first upgrade, or just verified after changing the secret,
-seeds or arena major. The scratch boot check uses an empty database and does
-not measure this time. Check the cold replay time against the 60-second
-production health window before rollout. After deploying, check both
-`/recognition?tier=verified` and `/recognition?tier=self-reported` for a 200
-and a `generated_at` timestamp. A healthy `/healthz` alone does not establish
-that a replay succeeded.
+The first worker builds missing or incompatible `/recognition` and `/frontier`
+snapshots before serving requests. Other workers share the results. Upgrading
+from v0.37.14 reuses compatible recognition snapshots and builds the two
+frontier tiers. A secret, seed or arena major change rebuilds both verified
+views. The scratch boot check uses an empty database and does not measure this
+time. Check the combined cold replay time against the 60-second production
+health window before rollout. After deploying, check both endpoints with
+`?tier=verified` and `?tier=self-reported` for a 200 and a `generated_at`
+timestamp. A healthy `/healthz` alone does not establish that a replay succeeded.
 
 ## Rotate keys
 

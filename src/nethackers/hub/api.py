@@ -90,10 +90,10 @@ from nethackers.hub.views.brief import render_brief
 from nethackers.hub.views.counters import read_counters
 from nethackers.hub.views.elites import read_elites
 from nethackers.hub.views.hackers import hacker_board, leaders as hackers_leaders
+from nethackers.hub.views.homepage_snapshots import HomepageSnapshots, Snapshot
 from nethackers.hub.views.programs import count_programs, get_program, list_programs
 from nethackers.hub.views.progress import read_progress
 from nethackers.hub.views.recognition import read_recognition
-from nethackers.hub.views.recognition_snapshots import RecognitionSnapshots
 from nethackers.hub.views.solution import read_solution_frontier
 from nethackers.hub.views.source import VERIFIED, Epoch, VerificationUnavailable, source_for
 from nethackers.hub.views.stats import read_stats
@@ -439,12 +439,27 @@ def create_app(
         _source_guard(tier)
         return read_baseline(store, tier=tier, epoch=_epoch())
 
-    snapshots = RecognitionSnapshots(store, _epoch())
+    snapshots = HomepageSnapshots(store, _epoch())
     app.router.add_event_handler("startup", snapshots.start)
     app.router.add_event_handler("shutdown", snapshots.stop.set)
     cached_generalists = _cached_by_tier(
         store, lambda tier: read_elites(store, scope="generalist", tier=tier, epoch=_epoch())
     )
+
+    async def _snapshot(tier: str, kind: Snapshot) -> Response:
+        # Don't queue the small snapshot lookup behind full database scans.
+        payload = await asyncio.to_thread(snapshots.get, tier, kind)
+        if payload is None:
+            raise HTTPException(status_code=503, detail=f"{kind.title()} is not ready yet")
+        return Response(content=payload, media_type="application/json")
+
+    @app.get("/frontier", response_model=dict[str, Any])
+    async def frontier(tier: str = "self-reported") -> Response:
+        """Homepage winners and baseline as of one replay. /elites stays live."""
+        _source_guard(tier)
+        if tier not in snapshots.scopes:
+            raise HTTPException(status_code=404, detail="unknown frontier tier")
+        return await _snapshot(tier, "frontier")
 
     @app.get("/recognition", response_model=dict[str, Any])
     async def recognition(tier: str = "self-reported") -> dict[str, Any] | Response:
@@ -454,11 +469,7 @@ def create_app(
         _source_guard(tier)
         if tier not in snapshots.scopes:
             return await run_in_threadpool(read_recognition, store, tier=tier, epoch=_epoch())
-        # Don't queue the small snapshot lookup behind full database scans.
-        payload = await asyncio.to_thread(snapshots.get, tier)
-        if payload is None:
-            raise HTTPException(status_code=503, detail="Recognition is not ready yet")
-        return Response(content=payload, media_type="application/json")
+        return await _snapshot(tier, "recognition")
 
     @app.get("/progress")
     def progress(scope: str | None = None, tier: str = "self-reported") -> dict[str, Any]:
