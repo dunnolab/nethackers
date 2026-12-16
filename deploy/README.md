@@ -127,6 +127,14 @@ The hub migrates its schema at startup, in every worker
 older than a migration is untested. Before a release that changes the
 schema, take a backup, and treat `rollback` as a last resort.
 
+### Random hacker sampling
+
+The first boot builds `idx_atoms_owner` on public scores. Allow space for
+one index entry per atom plus SQLite temporary files and WAL; a local fixture
+with 821,250 scores used 13 MB for the final index. `/hackers/random` seeks
+once per distinct non-empty scored handle rather than scanning all scores.
+There is no cache to expire or backfill after an owner change.
+
 ### First boot with homepage snapshots
 
 The first worker builds missing or incompatible `/recognition` and `/frontier`

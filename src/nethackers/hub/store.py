@@ -296,6 +296,10 @@ def _init_homepage_snapshots(conn: sqlite3.Connection) -> None:
                 END""")
 
 
+def _init_owner_index(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_atoms_owner ON atoms(owner)")
+
+
 def _init_sidebar_counters(conn: sqlite3.Connection) -> None:
     """Track changes even when another worker or a rolled-back hub writes the DB."""
     conn.execute(_SIDEBAR_COUNTERS_DDL)
@@ -749,6 +753,7 @@ class Store:
                 CREATE INDEX IF NOT EXISTS idx_verified_attempts_latest
                 ON verified_attempts(solution_digest, secret_fingerprint, arena_major, id DESC)
             """)
+            _init_owner_index(self._conn)
             _init_sidebar_counters(self._conn)
             _init_homepage_snapshots(self._conn)
 
@@ -802,6 +807,9 @@ class Store:
                 conn.execute(f"ALTER TABLE {table} RENAME TO {table}_v1")
                 conn.execute(ddl)
             _restore_program_id_shape(conn)
+            # SQLite moved the index to atoms_v1 along with its table.
+            conn.execute("DROP INDEX IF EXISTS idx_atoms_owner")
+            _init_owner_index(conn)
             _init_sidebar_counters(conn)
             _init_homepage_snapshots(conn)
         logger.info("genesis: archived %s", counts)
@@ -882,8 +890,16 @@ class Store:
         ``atoms`` -- so neither can appear. Cheap: a distinct-owner sample."""
         if n <= 0:
             return []
+        # Seek directly past each handle's entire run of atoms in idx_atoms_owner.
+        # Randomize the distinct names, not the atoms (which would weight prolific owners).
         rows = self._conn.execute(
-            "SELECT DISTINCT owner FROM atoms WHERE owner != '' ORDER BY RANDOM() LIMIT ?",
+            """WITH RECURSIVE names(owner) AS (
+                   SELECT MIN(owner) FROM atoms WHERE owner > ''
+                   UNION ALL
+                   SELECT (SELECT MIN(owner) FROM atoms WHERE owner > names.owner)
+                   FROM names WHERE owner IS NOT NULL
+               )
+               SELECT owner FROM names WHERE owner IS NOT NULL ORDER BY RANDOM() LIMIT ?""",
             (n,),
         ).fetchall()
         return [row[0] for row in rows]
