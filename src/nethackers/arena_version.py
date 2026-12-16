@@ -392,6 +392,9 @@ ARENA_MAJOR_BY_DIGEST: dict[str, int] = {
     # v0.37.16 changes dashboard loading and live hub queries only. Arena
     # inputs match v0.37.15 apart from the project version in uv.lock.
     "sha256:8650f7320268fcfa571ec57e6fcd7b90edfa134586139c6fe77c1f001c630442": 2,
+    # v0.37.17 isolates hub board indexes from full-grid queries. No arena
+    # or scoring changes; only the project version changed in uv.lock.
+    "sha256:1644cf7c0470414bd2358d5d3a12ff6ef5fdb6d423e1489d75c24f522ddc598d": 2,
 }
 
 
