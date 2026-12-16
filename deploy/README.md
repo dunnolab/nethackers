@@ -137,11 +137,31 @@ There is no cache to expire or backfill after an owner change.
 
 ### Identity leaderboard indexes
 
-First startup creates `idx_atoms_identity` and `idx_verified_atoms_identity`.
-Budget for both builds before the health deadline. On a synthetic database
+Startup replaces the unrestricted `idx_atoms_identity` and
+`idx_verified_atoms_identity` from v0.37.16 with partial `idx_atoms_board`
+and `idx_verified_atoms_board` indexes. Only the single-identity board query
+opts in. A plain image rollback does **not** remove old indexes. Allow for both
+builds before the health deadline. Peer workers wait up to 45 seconds for
+schema locks; request connections retain their usual timeout. On a synthetic database
 with 821k public and 2.75M verified scores these occupied about 86 MB combined,
 excluding transient sorting and WAL space. Check disk and back up first as
 for other schema changes.
+
+Rehearse on a disposable database with a **read-only container root**, the
+production 64 MiB `/tmp` and writable `/data`. An unrestricted `/var/tmp` can
+hide SQLite spills. Exercise both tiers after a score changes, and request
+`/counters` to trigger pending aggregates. Check for refresh errors in worker
+logs. On a quiet database, after a refresh cycle plus computation time, the
+following checks should return no rows. During ingestion, check that published
+revisions advance rather than expecting exact equality at every instant.
+
+```sql
+SELECT r.tier, r.revision, f.revision, s.revision FROM recognition_revisions r
+JOIN frontier_snapshots f USING(tier) JOIN recognition_snapshots s USING(tier)
+WHERE r.revision IS NOT f.revision OR r.revision IS NOT s.revision;
+SELECT metric, revision, cached_revision FROM sidebar_counters
+WHERE revision IS NOT cached_revision;
+```
 
 ### First boot with homepage snapshots
 

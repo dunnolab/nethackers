@@ -298,7 +298,8 @@ def _init_homepage_snapshots(conn: sqlite3.Connection) -> None:
 
 def _init_public_atom_indexes(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_atoms_owner ON atoms(owner)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_atoms_identity ON atoms(identity)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_atoms_board ON atoms(identity)"
+                 " WHERE identity <> ''")
 
 
 def _init_sidebar_counters(conn: sqlite3.Connection) -> None:
@@ -713,6 +714,17 @@ class Store:
         return self._conn
 
     def init_schema(self) -> None:
+        # A peer worker may spend several seconds indexing millions of rows.
+        # Allow that at startup only, never on a visitor's writes.
+        conn = self._conn
+        previous = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        try:
+            conn.execute("PRAGMA busy_timeout = 45000")
+            self._init_schema()
+        finally:
+            conn.execute(f"PRAGMA busy_timeout = {previous}")
+
+    def _init_schema(self) -> None:
         """Create every table (idempotent) -- including the derived-view
         tables, which Tasks 7-8 populate, not this class. Then migrate a
         legacy ``atoms``/``baseline_atoms`` (still carrying the dropped
@@ -754,8 +766,14 @@ class Store:
                 CREATE INDEX IF NOT EXISTS idx_verified_attempts_latest
                 ON verified_attempts(solution_digest, secret_fingerprint, arena_major, id DESC)
             """)
+            # Replace 0.37.16's unrestricted indexes. Only board_page supplies
+            # the partial predicate: full-grid GROUP BY queries must not use
+            # identity seeks and spill millions of rows into temporary storage.
+            self._conn.execute("DROP INDEX IF EXISTS idx_verified_atoms_identity")
+            self._conn.execute("DROP INDEX IF EXISTS idx_atoms_identity")
             self._conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_verified_atoms_identity ON verified_atoms(identity)"
+                "CREATE INDEX IF NOT EXISTS idx_verified_atoms_board ON verified_atoms(identity)"
+                " WHERE identity <> ''"
             )
             _init_public_atom_indexes(self._conn)
             _init_sidebar_counters(self._conn)
@@ -813,7 +831,7 @@ class Store:
             _restore_program_id_shape(conn)
             # SQLite moved the indexes to atoms_v1 along with the table.
             conn.execute("DROP INDEX IF EXISTS idx_atoms_owner")
-            conn.execute("DROP INDEX IF EXISTS idx_atoms_identity")
+            conn.execute("DROP INDEX IF EXISTS idx_atoms_board")
             _init_public_atom_indexes(conn)
             _init_sidebar_counters(conn)
             _init_homepage_snapshots(conn)

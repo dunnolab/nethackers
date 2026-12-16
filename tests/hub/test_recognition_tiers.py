@@ -21,8 +21,10 @@ from nethackers.arena_version import ARENA_MAJOR
 from nethackers.contracts.models import Atom
 from nethackers.hub.api import create_app
 from nethackers.hub.auth import LocalStubAuth
+from nethackers.hub.objectives import IDENTITIES
 from nethackers.hub.store import Store
 from nethackers.hub.verify import VerifierConfig
+from nethackers.hub.views.counters import read_counters
 from nethackers.hub.views.elites import read_elites
 from nethackers.hub.views.homepage_snapshots import HomepageSnapshots
 from nethackers.hub.views.recognition import read_recognition
@@ -66,6 +68,38 @@ def store(tmp_path):
 
 def _epoch():
     return Epoch(secret_fingerprint(SECRET), ARENA_MAJOR, SEEDS)
+
+
+def test_new_verified_program_reaches_all_homepage_summaries(store, monkeypatch):
+    monkeypatch.setattr("nethackers.hub.views.counters.REFRESH_INTERVAL", 0)
+    snapshots = HomepageSnapshots(store, _epoch())
+    snapshots.refresh()
+    for source in read_counters(store, epoch=_epoch())[1]:
+        source.refresh(store)
+    assert read_counters(store, epoch=_epoch())[0]["verified_programs"] == 0
+
+    store.upsert_solution("sha256:b", repo="github.com/kim/n", commit_sha="b" * 40,
+                          owner="kim", root=".", entrypoint="bot.py",
+                          registered_at="2026-02-01T00:00:00Z")
+    store.insert_verified_atoms(
+        [_atom("sha256:b", "kim", identity, seed, 0.95)
+         for identity in IDENTITIES for seed in SEEDS],
+        secret_fingerprint=secret_fingerprint(SECRET), verifier_token_fingerprint="tok",
+        arena_major=ARENA_MAJOR,
+    )
+    counts, due = read_counters(store, epoch=_epoch())
+    assert counts["summary_pending"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replay = pool.submit(snapshots.refresh)
+        for source in due:
+            source.refresh(store)
+        replay.result()
+    counts, due = read_counters(store, epoch=_epoch())
+    assert not due and not counts.get("summary_pending") and counts["verified_programs"] == 1
+    winners = json.loads(snapshots.get("verified", "frontier"))["rows"]
+    assert len(winners) == len(IDENTITIES) and all(row["owner"] == "kim" for row in winners)
+    ledger = json.loads(snapshots.get("verified"))
+    assert any(row["owner"] == "kim" for row in ledger["contributors"])
 
 
 def test_verified_impact_is_measured_against_the_verified_floor(store):
