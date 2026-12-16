@@ -49,6 +49,14 @@ glyphs before a signed stamp shows the change since the previous visit. With
 reduced motion, the totals appear directly. Fixture totals stay steady on a
 fresh local hub.
 
+Clicking a frontier identity opens its live leaderboard, 50 programs per page.
+For example, `GET /board?scope=val-dwa-law-fem&tier=verified&limit=50&offset=0`
+returns `total`, `limit`, `offset` and globally ranked `rows`. Identity boards
+accept a limit of 1–500 and a nonnegative offset. Each request ranks current
+scores, so positions may shift between pages as new results arrive. Omit both
+parameters for the original complete response. Aggregate boards are unchanged
+and do not support pagination.
+
 The frontier and recognition tables load independently from SQLite snapshots.
 `GET /frontier?tier=verified` (or `self-reported`, the default) returns the
 usual list envelope with one winning row per scored identity, plus `baseline`

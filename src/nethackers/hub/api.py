@@ -86,7 +86,7 @@ from nethackers.hub.views.achievements import (
     milestones as achievements_milestones,
 )
 from nethackers.hub.views.baseline import read_baseline
-from nethackers.hub.views.boards import aggregate_board, board, resolve_scope
+from nethackers.hub.views.boards import aggregate_board, board_page, resolve_scope
 from nethackers.hub.views.brief import render_brief
 from nethackers.hub.views.counters import read_counters
 from nethackers.hub.views.elites import read_elites
@@ -522,6 +522,8 @@ def create_app(
         scope: str = "generalist",
         tier: str = "self-reported",
         metric: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> dict[str, Any]:
         # ?metric= (coverage/firsts) is retired -- those now live at
         # /achievements/coverage|/firsts (Part 1). Reject explicitly rather
@@ -533,9 +535,18 @@ def create_app(
                 detail="?metric= is gone; use /achievements/coverage or /achievements/firsts",
             )
         _source_guard(tier)
+        if (offset < 0 or (offset and limit is None)
+                or (limit is not None and not 1 <= limit <= 500)):
+            raise HTTPException(422, "pagination requires limit 1–500 and non-negative offset")
         if scope in catalog and catalog[scope].kind == "identity":
-            rows = board(store, catalog[scope], tier=tier, epoch=_epoch())
+            rows, total = board_page(store, catalog[scope], tier=tier, epoch=_epoch(),
+                                     limit=limit, offset=offset)
+            if limit is not None:
+                return envelope(rows, scope=scope, tier=tier, arena_major=_major_context(tier),
+                                total=total, limit=limit, offset=offset)
         else:
+            if limit is not None:
+                raise HTTPException(422, "pagination is only available for identity boards")
             try:
                 _kind, ids = resolve_scope(scope)
             except ValueError as e:

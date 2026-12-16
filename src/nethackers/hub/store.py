@@ -296,8 +296,9 @@ def _init_homepage_snapshots(conn: sqlite3.Connection) -> None:
                 END""")
 
 
-def _init_owner_index(conn: sqlite3.Connection) -> None:
+def _init_public_atom_indexes(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_atoms_owner ON atoms(owner)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_atoms_identity ON atoms(identity)")
 
 
 def _init_sidebar_counters(conn: sqlite3.Connection) -> None:
@@ -753,7 +754,10 @@ class Store:
                 CREATE INDEX IF NOT EXISTS idx_verified_attempts_latest
                 ON verified_attempts(solution_digest, secret_fingerprint, arena_major, id DESC)
             """)
-            _init_owner_index(self._conn)
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_verified_atoms_identity ON verified_atoms(identity)"
+            )
+            _init_public_atom_indexes(self._conn)
             _init_sidebar_counters(self._conn)
             _init_homepage_snapshots(self._conn)
 
@@ -807,9 +811,10 @@ class Store:
                 conn.execute(f"ALTER TABLE {table} RENAME TO {table}_v1")
                 conn.execute(ddl)
             _restore_program_id_shape(conn)
-            # SQLite moved the index to atoms_v1 along with its table.
+            # SQLite moved the indexes to atoms_v1 along with the table.
             conn.execute("DROP INDEX IF EXISTS idx_atoms_owner")
-            _init_owner_index(conn)
+            conn.execute("DROP INDEX IF EXISTS idx_atoms_identity")
+            _init_public_atom_indexes(conn)
             _init_sidebar_counters(conn)
             _init_homepage_snapshots(conn)
         logger.info("genesis: archived %s", counts)

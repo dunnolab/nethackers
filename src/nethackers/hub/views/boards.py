@@ -1,7 +1,6 @@
 """Hub boards view (M2a Task 9): the third derived view -- rankings computed
 PURELY on read, nothing stored. A board is scored on its objective's
-*identity*: ``source_for(tier, epoch).iter_atoms(store,
-identity=objective.characters()[0])`` -- ``tier`` selects the table
+*identity*: ``objective.characters()[0]``. ``source_for(tier, epoch)`` selects the table
 (self-reported reads ``atoms``; verified reads ``verified_atoms``, scoped to
 ``epoch``; see ``views.source``). See task-9-context.md -- the crux was its
 original RESOLUTION over the brief's wording ("filter atoms to the
@@ -19,7 +18,7 @@ but structural rather than a digest lookup -- Task A2 rekeyed the views
 accordingly.
 
 Aggregation happens in Python, not SQL: sqlite has no ``MEDIAN()``, and
-``asc_median_mean`` needs one, so atoms are pulled via ``iter_atoms`` and
+``asc_median_mean`` needs one, so the selected scores are
 reduced with ``statistics.median``/``statistics.mean`` per solution.
 ``coverage_board``/``firsts_board`` are the exception -- they read the
 attainment record (Task 7's ``attainment``/``attainment_holders`` tables),
@@ -131,6 +130,14 @@ def board(
     store: Store, objective: ObjectiveSpec, *, tier: str = "self-reported",
     epoch: Epoch | None = None,
 ) -> list[dict[str, Any]]:
+    """Return the complete live identity board."""
+    return board_page(store, objective, tier=tier, epoch=epoch)[0]
+
+
+def board_page(
+    store: Store, objective: ObjectiveSpec, *, tier: str, epoch: Epoch | None,
+    limit: int | None = None, offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
     """Rank solutions on ``objective``'s *identity* at ``tier``, purely on
     read.
 
@@ -148,38 +155,45 @@ def board(
     ``"mean"`` -- unknown aggregation raises ``ValueError``). Emits the one
     uniform ``/board`` row (see ``_finalize_row``); an identity is a scope
     of exactly one, so ``coverage``/``identities_total`` are always ``1``.
-    ``[]`` when no atoms match.
+    Return the requested slice and the total before slicing.
     """
     sort_key = _SORT_KEYS.get(objective.aggregation)
     if sort_key is None:
         raise ValueError(f"unknown board aggregation: {objective.aggregation!r}")
 
-    atoms = source_for(tier, epoch).iter_atoms(
-        store, identity=objective.characters()[0]
+    # Project only ranking inputs. Source.where applies the same live epoch
+    # (including the seed set) without constructing an Atom for each episode.
+    source = source_for(tier, epoch)
+    where, params = source.where()
+    atoms = store.conn.execute(
+        f"SELECT solution_digest, owner, progression, ascended, milestone "
+        f"FROM {source.atoms_table} WHERE identity = ? AND {where}",
+        (objective.characters()[0], *params),
     )
-
-    grouped: dict[str, list[Atom]] = {}
-    for atom in atoms:
-        grouped.setdefault(atom.solution_digest, []).append(atom)
+    grouped: dict[str, list[tuple[str, float, int, str | None]]] = {}
+    for digest, owner, progression, ascended, milestone in atoms:
+        grouped.setdefault(digest, []).append((owner, progression, ascended, milestone))
 
     unranked: list[dict[str, Any]] = []
     for solution_digest, group in grouped.items():
-        progressions = [a.progression for a in group]
+        progressions = [score for _, score, _, _ in group]
         unranked.append(
             {
                 "solution_digest": solution_digest,
-                "owner": group[0].owner,
+                "owner": group[0][0],
                 "coverage": 1,
                 "identities_total": 1,
-                "ascensions": sum(1 for a in group if a.ascended),
+                "ascensions": sum(1 for _, _, ascended, _ in group if ascended),
                 "median_progression": statistics.median(progressions),
                 "mean_progression": statistics.mean(progressions),
-                "deepest": deepest_milestone([a.milestone for a in group]),
+                "deepest": deepest_milestone(m for _, _, _, m in group),
             }
         )
 
     unranked.sort(key=sort_key)
-    return [_finalize_row(store, rank, entry) for rank, entry in enumerate(unranked, start=1)]
+    page = unranked[offset:None if limit is None else offset + limit]
+    rows = [_finalize_row(store, rank, entry) for rank, entry in enumerate(page, start=offset + 1)]
+    return rows, len(unranked)
 
 
 def aggregate_board(
