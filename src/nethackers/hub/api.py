@@ -32,6 +32,7 @@ needs. ``GET /elites`` resolves its own ``?scope=`` purely via
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html as _html
 import json
 import os
@@ -321,6 +322,9 @@ def create_app(
     # of the bounded thread pool used by long SQLite reads. Do file I/O once
     # at app construction, never on the event loop during a request.
     page = _served_page()
+    # Weak comparison covers the same HTML served through gzip or zstd.
+    html_tag = '"' + hashlib.sha256(page.encode()).hexdigest() + '"'
+    html_headers = {"Vary": "Accept", "ETag": "W/" + html_tag, "Cache-Control": "no-cache"}
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -349,9 +353,10 @@ def create_app(
             return Response(content=await run_in_threadpool(_brief),
                             media_type="text/markdown; charset=utf-8",
                             headers={"Vary": "Accept"})
-        return Response(content=page,
-                        media_type="text/html; charset=utf-8",
-                        headers={"Vary": "Accept"})
+        validators = request.headers.get("if-none-match", "").split(",")
+        if any(tag.strip().removeprefix("W/") in (html_tag, "*") for tag in validators):
+            return Response(status_code=304, headers=html_headers)
+        return Response(content=page, media_type="text/html; charset=utf-8", headers=html_headers)
 
     @app.get("/h/{username}", response_class=HTMLResponse)
     async def hacker_page(username: str) -> str:

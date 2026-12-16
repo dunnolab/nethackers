@@ -56,6 +56,23 @@ def test_vary_accept_on_both_branches(client, accept):
     assert "accept" in r.headers["vary"].lower()
 
 
+def test_html_revalidation_is_specific_to_the_negotiated_page(client):
+    page = client.get("/")
+    tag = page.headers["etag"]
+    assert tag.startswith('W/"') and page.headers["cache-control"] == "no-cache"
+    for value in (tag, '*', '"old", ' + tag.removeprefix("W/")):
+        for method in (client.get, client.head):
+            cached = method("/", headers={"If-None-Match": value})
+            assert cached.status_code == 304 and not cached.content
+            for key in ("etag", "vary", "cache-control"):
+                assert cached.headers[key] == page.headers[key]
+    changed = client.get("/", headers={"If-None-Match": '"old"'})
+    assert changed.status_code == 200 and changed.content == page.content
+    brief = client.get("/", headers={"If-None-Match": tag, "Accept": CLAUDE_CODE})
+    assert brief.status_code == 200 and "etag" not in brief.headers
+    assert brief.headers["content-type"].startswith("text/markdown")
+
+
 def test_head_is_not_405(client):
     """Some fetchers probe before they get; today this is a 405."""
     r = client.head("/", headers={"Accept": CLAUDE_CODE})

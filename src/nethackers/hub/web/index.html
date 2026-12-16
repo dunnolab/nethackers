@@ -1,4 +1,10 @@
 <title>NetHackers</title>
+<!-- Start the initial reads before the inline assets and dashboard script arrive.
+     Match fetch's same-origin credentials so boot() reuses each response. -->
+<link rel="preload" as="fetch" crossorigin href="/recognition?tier=verified">
+<link rel="preload" as="fetch" crossorigin href="/frontier?tier=verified">
+<link rel="preload" as="fetch" crossorigin href="/objectives">
+<link rel="preload" as="fetch" crossorigin href="/counters">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Site icon: NH as a pixel monogram -- the N and the H share a stem -- drawn
      on a 16x16 grid and doubled to 32, so a 1x tab halves it back exactly and a
@@ -1739,7 +1745,7 @@ function renderFrontier(){
   function rowTitle(id,d){
     if(d.v==null) return `${id} :: unexplored`;
     if(d.state==='floor') return `${id} :: AutoAscend floor ${pct(d.v)} -- best of all here`;
-    const who=UNI[id]?` :: program record @${UNI[id].o}, ${UNI[id].ep} ep`:"";
+    const who=UNI[id]?` :: program record @${UNI[id].o}, ${OBJ_EP[id]??15} ep`:"";
     const dl=d.delta!=null?` :: Δ ${fmtP(d.delta)} vs AutoAscend`:"";
     return `${id} :: ${pct(d.v)}${dl}${who}`;
   }
@@ -2175,7 +2181,7 @@ async function loadUniverse(tier){
   try{
     const el=await jget(`/frontier?tier=${encodeURIComponent(tier)}`);
     const uni={};
-    for(const r of (el.rows||[])){ if(r.rank===1) uni[r.identity]={v:r.score,o:r.owner,d:r.program_id,ep:OBJ_EP[r.identity]!=null?OBJ_EP[r.identity]:15}; }
+    for(const r of (el.rows||[])){ if(r.rank===1) uni[r.identity]={v:r.score,o:r.owner,d:r.program_id}; }
     FRONTIER_BY_TIER[tier]={universe:uni,baseline:el.baseline,generated_at:el.generated_at};
     if(tier==="self-reported") HONOR_UNIVERSE=uni;
     return uni;
@@ -2206,13 +2212,11 @@ async function loadRecognition(tier){
    states; nothing ever throws to the console. */
 async function boot(){
   const objP  = jget("/objectives").then(o=>{ OBJ_EP = Object.fromEntries(o.map(x=>[x.name, x.episodes])); }).catch(()=>{ OBJ_EP = {}; });
-  // Only the universe needs episode counts. Render each section as soon as
-  // its data arrives; the public records are only needed by hacker popups.
+  // The tooltip needs the episode count, not the frontier request itself.
   const recP = loadRecognition("verified").then(()=>renderRecognition());
   tierHelp($("#tierhelp-frontier"), curTier);
   FAME_TIER.forEach(([group,get])=>tierHelp($(`#tierhelp-${group}`), get()));
-  await objP;
-  await loadUniverse(curTier);
+  await Promise.all([objP,loadUniverse(curTier)]);
   renderFrontier();
   await loadUniverse("self-reported");
   await recP;
