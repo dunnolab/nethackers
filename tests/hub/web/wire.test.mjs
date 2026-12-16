@@ -536,6 +536,28 @@ async function pass3() {
   dom.window.close();
 }
 
+async function passEarlyReads() {
+  const errors = [], fetched = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const dom = makeDom(async path => {
+    fetched.push(path);
+    if (path === '/objectives') await gate;
+    return {ok:true, json:async()=>router(path)};
+  }, errors);
+  await sleep(50);
+  const preload = [...dom.window.document.querySelectorAll('link[rel=preload][as=fetch][crossorigin]')];
+  for (const path of ['/frontier?tier=verified', '/recognition?tier=verified', '/objectives', '/counters']) {
+    ok(preload.some(link => link.getAttribute('href') === path) && fetched.includes(path),
+       path+' is preloaded and requested without waiting for objectives');
+  }
+  release();
+  await sleep(100);
+  ok(!!dom.window.document.querySelector('#rolegrid tr.frontierrow'), 'grid renders once objectives arrive');
+  ok(errors.length === 0, 'early requests have no unhandled errors');
+  dom.window.close();
+}
+
 async function passFrontierRetry() {
   const errors = [];
   let calls = 0;
@@ -1060,6 +1082,7 @@ async function passIndependentCounters() {
 await pass1();
 await pass2();
 await pass3();
+await passEarlyReads();
 await passFrontierRetry();
 await passRecognitionRetry();
 await passRecognitionRetryTierRace();

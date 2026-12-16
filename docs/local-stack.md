@@ -32,6 +32,11 @@ The hub loads `src/nethackers/hub/web/index.html` once per worker. Run
 can respond while all database workers are busy. Markdown requests still read
 live data from the database.
 
+Browsers revalidate the HTML at `/` using its ETag. Unchanged pages return
+304 without a body; the live Markdown representation has no HTML validator.
+The page preloads counters, objectives and both verified snapshots in parallel.
+The frontier waits for episode counts to render, not to start its request.
+
 The dashboard loads its Registered counters from `/counters` independently of
 the boards. Hacker and reported totals are read live. SQLite stores shared
 summaries for verified programs and ascensions. Hub workers refresh them after
