@@ -680,6 +680,24 @@ def test_hackers_random_samples_scored_hackers(tmp_path: Any) -> None:
     assert len(client.get("/hackers/random?n=2").json()["rows"]) == 2  # respects n
 
 
+def test_random_owners_tracks_distinct_live_scores_and_genesis(tmp_path: Any) -> None:
+    store = Store(tmp_path / "owners.db")
+    store.init_schema()
+    _seed_hacker(store, "alice", "1")
+    _seed_hacker(store, "alice", "2")
+    _seed_hacker(store, "bob", "3")
+    assert sorted(store.random_owners(20)) == ["alice", "bob"]
+    assert not store.random_owners(0)
+    store.conn.execute("UPDATE atoms SET owner='' WHERE owner='bob'")
+    store.conn.commit()
+    assert store.random_owners(20) == ["alice"]
+    store.genesis()
+    assert not store.random_owners(20)
+    _seed_hacker(store, "eve", "4")
+    assert store.random_owners(20) == ["eve"]
+    assert "idx_atoms_owner" in {row[1] for row in store.conn.execute("PRAGMA index_list(atoms)")}
+
+
 def test_hackers_random_excludes_solutions_only_roots(tmp_path: Any) -> None:
     # A real hacker (scored into atoms) alongside seed/roots that live only in
     # ``solutions`` (never scored). The wall reads ``atoms`` -> only the hacker.
