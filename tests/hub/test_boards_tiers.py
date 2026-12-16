@@ -58,6 +58,34 @@ def test_verified_board_ranks_by_verified_mean(store):
     assert rows[1]["mean_progression"] == pytest.approx(0.3)
 
 
+@pytest.mark.parametrize("tier", ["verified", "self-reported"])
+def test_identity_pages_preserve_global_ranks_ties_and_live_epoch(store, tier):
+    store.insert_atoms([_atom("sha256:a", "sam", 1, 0.5, "self-reported"),
+                        _atom("sha256:b", "kim", 1, 0.5, "self-reported")])
+    store.insert_verified_atoms(
+        [_atom("sha256:a", "sam", 99, 1.0)],
+        secret_fingerprint=secret_fingerprint(SECRET), verifier_token_fingerprint="tok",
+        arena_major=ARENA_MAJOR,
+    )
+    client = _client(store, verifier=_cfg())
+    path = f"/board?scope={IDENT}&tier={tier}"
+    full = client.get(path).json()
+    assert "total" not in full
+    if tier == "verified":
+        assert full["rows"][1]["mean_progression"] == pytest.approx(0.3)
+    pages = [client.get(f"{path}&limit=1&offset={i}").json() for i in range(3)]
+    for i, page in enumerate(pages):
+        assert (page["total"], page["limit"], page["offset"]) == (2, 1, i)
+        assert page["rows"] == full["rows"][i:i + 1]
+
+
+def test_invalid_board_pagination(store):
+    client = _client(store, verifier=_cfg())
+    for query in ("limit=0", "limit=501", "offset=1", "limit=2&offset=-1"):
+        assert client.get(f"/board?scope={IDENT}&{query}").status_code == 422
+    assert client.get("/board?scope=generalist&limit=1").status_code == 422
+
+
 def test_verified_board_rows_carry_the_same_fields_as_public(store):
     row = _client(store, verifier=_cfg()).get(
         f"/board?scope={IDENT}&tier=verified").json()["rows"][0]

@@ -135,6 +135,14 @@ with 821,250 scores used 13 MB for the final index. `/hackers/random` seeks
 once per distinct non-empty scored handle rather than scanning all scores.
 There is no cache to expire or backfill after an owner change.
 
+### Identity leaderboard indexes
+
+First startup creates `idx_atoms_identity` and `idx_verified_atoms_identity`.
+Budget for both builds before the health deadline. On a synthetic database
+with 821k public and 2.75M verified scores these occupied about 86 MB combined,
+excluding transient sorting and WAL space. Check disk and back up first as
+for other schema changes.
+
 ### First boot with homepage snapshots
 
 The first worker builds missing or incompatible `/recognition` and `/frontier`

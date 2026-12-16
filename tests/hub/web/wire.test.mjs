@@ -536,6 +536,36 @@ async function pass3() {
   dom.window.close();
 }
 
+async function passIdentityPages() {
+  const errors = [], offsets = [];
+  const dom = makeDom(async path => {
+    if (!path.startsWith('/board?')) return {ok:true,json:async()=>router(path)};
+    const params = new URL(path,'https://hub.test').searchParams;
+    ok(params.get('limit')==='50' && params.get('tier')==='verified','identity requests preserve page size and tier');
+    const offset = Number(params.get('offset'));
+    offsets.push(offset);
+    if (offsets.length===2) return {ok:false,status:503};
+    return {ok:true,json:async()=>({total:51,rows:Array.from({length:offset?1:50},
+      (_,i)=>({...IDENTITY_BOARD.rows[0],rank:offset+i+1}))})};
+  },errors);
+  const q = sel => dom.window.document.querySelector(sel);
+  await sleep(100);
+  q('#rolegrid tr.frontierrow').click();
+  await sleep(40);
+  const pager = 'nav[aria-label="Identity leaderboard pages"]';
+  ok(q(pager).firstElementChild.disabled,'first identity page has no previous page');
+  q(pager).lastElementChild.click();
+  await sleep(40);
+  q('.popupstatus button').click();
+  await sleep(40);
+  ok(q(pager).lastElementChild.disabled && q('.identityboard tbody td').textContent==='51',
+     'retry preserves offset, global rank and last page');
+  q(pager).firstElementChild.click();
+  await sleep(40);
+  ok(offsets.join(',')==='0,50,50,0' && !errors.length,'identity pages navigate both directions');
+  dom.window.close();
+}
+
 async function passEarlyReads() {
   const errors = [], fetched = [];
   let release;
@@ -1082,6 +1112,7 @@ async function passIndependentCounters() {
 await pass1();
 await pass2();
 await pass3();
+await passIdentityPages();
 await passEarlyReads();
 await passFrontierRetry();
 await passRecognitionRetry();

@@ -2000,12 +2000,17 @@ function identityDelta(v,aa){
   const d=v-aa; return {text:(d>0?"+":"")+d.toFixed(3),cls:d>0.0005?"dpos":(d<-0.0005?"dneg":"dz")};
 }
 async function openIdentity(identity){
-  const base=FRONTIER_BY_TIER[curTier]?.baseline||{per_identity:{}};
+  const tier=curTier;
+  const base=FRONTIER_BY_TIER[tier]?.baseline||{per_identity:{}};
   const aa=base.per_identity&&base.per_identity[identity];
   const pbody=pushDetail(`Frontier: ${identity}`, true);
+  return identityPage(pbody,identity,tier,aa,0);
+}
+async function identityPage(pbody,identity,tier,aa,offset){
+  const limit=50;
   pbody.innerHTML=`<div class="popupstatus">Loading same-seed results&hellip;</div>`;
   try{
-    const resp=await jget(`/board?scope=${encodeURIComponent(identity)}&tier=${encodeURIComponent(curTier)}`);
+    const resp=await jget(`/board?scope=${encodeURIComponent(identity)}&tier=${encodeURIComponent(tier)}&limit=${limit}&offset=${offset}`);
     const rows=resp.rows||[];
     const baseline=aa&&aa.progression!=null?aa.progression:null;
     const body=rows.length?rows.map(r=>{
@@ -2018,9 +2023,21 @@ async function openIdentity(identity){
         <td class="num ${r.ascensions?'star':''}">${r.ascensions||'·'}</td><td>${esc(fmtDate(r.registered_at))}</td></tr>`;
     }).join(""):`<tr><td colspan="10" class="pend">No program has evaluated this identity yet.</td></tr>`;
     const aaRow=baseline!=null?`<tr class="base"><td class="num">&middot;</td><td>autoascend</td><td>reference floor</td><td class="num">${baseline.toFixed(3)}</td><td class="num">&mdash;</td><td class="num">${aa.episodes||'—'}</td><td>${esc(aa.deepest||'—')}</td><td class="num dz">&mdash;</td><td class="num">&middot;</td><td>&mdash;</td></tr>`:"";
-    pbody.innerHTML=`<div class="tablewrap"><table class="identityboard"><caption>same canonical seed batch &middot; ${TIERS[curTier].caption}</caption><thead><tr><th class="num">#</th><th>hacker</th><th>program</th><th class="num">mean</th><th class="num">median</th><th class="num">ep</th><th>deepest</th><th class="num">&Delta; AA</th><th class="num">&#9733;</th><th>registered</th></tr></thead><tbody>${body}${aaRow}</tbody></table></div>`;
+    pbody.innerHTML=`<div class="tablewrap"><table class="identityboard"><caption>same canonical seed batch &middot; ${TIERS[tier].caption}</caption><thead><tr><th class="num">#</th><th>hacker</th><th>program</th><th class="num">mean</th><th class="num">median</th><th class="num">ep</th><th>deepest</th><th class="num">&Delta; AA</th><th class="num">&#9733;</th><th>registered</th></tr></thead><tbody>${body}${aaRow}</tbody></table></div>`;
     pbody.querySelectorAll(".ownerlink").forEach(x=>x.addEventListener("click",()=>openHacker(x.dataset.owner)));
-  }catch(e){ pbody.innerHTML=`<div class="popupstatus">Could not load this identity leaderboard.</div>`; }
+    if(offset || resp.total>limit){
+      const pager=document.createElement('nav');
+      pager.setAttribute('aria-label','Identity leaderboard pages');
+      const range=rows.length?`${offset+1}–${offset+rows.length} of ${resp.total}`:'No more results';
+      pager.innerHTML=`<button ${offset?'':'disabled'}>Previous</button> ${range} <button ${offset+limit<resp.total?'':'disabled'}>Next</button>`;
+      pager.firstElementChild.onclick=()=>identityPage(pbody,identity,tier,aa,offset-limit);
+      pager.lastElementChild.onclick=()=>identityPage(pbody,identity,tier,aa,offset+limit);
+      pbody.prepend(pager);
+    }
+  }catch(e){
+    pbody.innerHTML=`<div class="popupstatus">Could not load this identity leaderboard. <button>Retry</button></div>`;
+    pbody.querySelector('button').onclick=()=>identityPage(pbody,identity,tier,aa,offset);
+  }
 }
 /* Every timestamp the hub sends is ISO-8601 UTC; every timestamp the page PRINTS
    is in the viewer's own zone, because "did this land before mine?" is a question
