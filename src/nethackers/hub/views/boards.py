@@ -165,9 +165,11 @@ def board_page(
     # (including the seed set) without constructing an Atom for each episode.
     source = source_for(tier, epoch)
     where, params = source.where()
+    # Canonical identities are nonempty. The explicit predicate opts only
+    # this lookup into the partial board index, not full-grid aggregations.
     atoms = store.conn.execute(
-        f"SELECT solution_digest, owner, progression, ascended, milestone "
-        f"FROM {source.atoms_table} WHERE identity = ? AND {where}",
+        "SELECT solution_digest, owner, progression, ascended, milestone "
+        f"FROM {source.atoms_table} WHERE identity = ? AND identity <> '' AND {where}",
         (objective.characters()[0], *params),
     )
     grouped: dict[str, list[tuple[str, float, int, str | None]]] = {}
